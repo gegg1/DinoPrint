@@ -4,7 +4,7 @@ export const DOTS_PER_MM = 8;
 export const MIN_PRINT_LINES = 90;
 export const MAX_SAFE_INTENSITY = 100;
 export const MAX_FIRMWARE_INTENSITY = 0xc0; // 192
-export const MAX_HEAD_TEMP_C = 45;
+export const MAX_HEAD_TEMP_C = 60;
 export const LOW_BATTERY_WARN_PCT = 20;
 
 export type PrintMode = 'fast' | 'hd';

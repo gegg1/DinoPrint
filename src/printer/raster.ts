@@ -202,12 +202,12 @@ export function applyFunPrintHdPipeline(
     stretched.set(gray);
   }
 
-  // Step 2: CLAHE local contrast equalization (clipLimit = 2.5, 8x8 tile grid)
-  const clahe = applyClahe(stretched, width, height, 2.5, 8);
+  // Step 2: CLAHE local contrast equalization (clipLimit = 2.2, 8x8 tile grid)
+  const clahe = applyClahe(stretched, width, height, 2.2, 8);
 
-  // Step 3: Thermal-paper midtone darkening gamma (HD: 1.42, High Speed: 1.30)
-  // Pulls washed-out midtones into the rich printable ink zone while keeping 255 pure white.
-  const thermalGamma = mode === 'hd' ? 1.42 : 1.3;
+  // Step 3: Balanced thermal-paper midtone gamma (HD: 1.26, High Speed: 1.20)
+  // Richer than stock FunPrint without overheating the head on dark photos.
+  const thermalGamma = mode === 'hd' ? 1.26 : 1.2;
   const gammaLut = new Uint8Array(256);
   for (let i = 0; i < 256; i++) {
     gammaLut[i] = clampByte(Math.pow(i / 255, thermalGamma) * 255);

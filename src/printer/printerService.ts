@@ -116,9 +116,18 @@ function createInitialStatus(): PrinterStatus {
   };
 }
 
-function toHardwareIntensity(uiPct: number): number {
+function toHardwareIntensity(uiPct: number, headTempC: number = 0, mode: PrintMode = 'fast'): number {
   // Exact official FunPrint (com.fun.mxw) 0xA2 intensity byte: never exceeds 100 (0x64)
-  return Math.max(1, Math.min(100, Math.round(uiPct)));
+  // + official FunPrint temperature-based auto-throttling above 50°C to protect the printhead
+  let target = Math.max(1, Math.min(100, Math.round(uiPct)));
+  if (mode === 'hd') {
+    if (headTempC >= 55) target = Math.min(target, 80);
+    else if (headTempC >= 50) target = Math.min(target, 85);
+  } else {
+    if (headTempC >= 55) target = Math.min(target, 75);
+    else if (headTempC >= 50) target = Math.min(target, 85);
+  }
+  return target;
 }
 
 function resolvePrintOptions(partial?: Partial<PrintOptions>): PrintOptions {
@@ -634,16 +643,18 @@ export class PrinterService {
 
     try {
       // 1. Check status (0xA1) before printing
+      let currentHeadTempC = this.status?.headTempC ?? 0;
       if (!skipSafetyStatusCheck) {
         try {
           const statusNotif = await this.sendAndWait(makeGetStatusCommand(), CMD.GET_STATUS, 3000);
           const parsed = parseStatusPayload(statusNotif.payload);
+          currentHeadTempC = parsed.headTempC;
           if (!parsed.paperLoaded || parsed.errorCode === 'no_paper') {
             throw new Error('У принтері закінчився папір! Вставте новий рулон і спробуйте ще раз.');
           }
-          if (parsed.errorCode === 'overheat' || parsed.headTempC > MAX_HEAD_TEMP_C) {
+          if (parsed.errorCode === 'overheat' || parsed.headTempC >= MAX_HEAD_TEMP_C) {
             throw new Error(
-              `Друкуюча головка перегрілася (${parsed.headTempC}°C). Дайте принтеру охолонути до ≤${MAX_HEAD_TEMP_C}°C.`,
+              `Друкуюча головка перегрілася (${parsed.headTempC}°C). Дайте принтеру охолонути до <${MAX_HEAD_TEMP_C}°C.`,
             );
           }
         } catch (err) {
@@ -661,9 +672,11 @@ export class PrinterService {
         throw new Error('Друк скасовано користувачем.');
       }
 
-      // 2. Set thermal intensity (0xA2) right before 0xA9 (exact official FunPrint <= 100 byte + 100ms settle)
-      const hwIntensity = toHardwareIntensity(intensity);
-      this.pushBleLog(`TX A2 intensity=${hwIntensity} (0x${hwIntensity.toString(16)}) ui=${intensity}%`);
+      // 2. Set thermal intensity (0xA2) right before 0xA9 (official FunPrint <= 100 + temp throttling)
+      const hwIntensity = toHardwareIntensity(intensity, currentHeadTempC, mode);
+      this.pushBleLog(
+        `TX A2 intensity=${hwIntensity} (0x${hwIntensity.toString(16)}) ui=${intensity}% temp=${currentHeadTempC}C`,
+      );
       await transport.writeControl(makeSetIntensityCommand(hwIntensity));
       await sleep(100);
 
