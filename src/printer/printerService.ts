@@ -588,7 +588,10 @@ export class PrinterService {
         : paperType === 'labels'
           ? MODE_LABEL_1BPP
           : MODE_1BPP;
-    const rowDelayMs = isMock ? 3 : mode === 'hd' ? 18 : 15;
+    // Keep byte rate <= ~3.2 KB/s on Android BLE writeWithoutResponse so MXW01's RX buffer never overflows:
+    // - 1bpp: 48 B/row @ 15 ms/row (~3.2 KB/s)
+    // - 4bpp HD: 192 B/row = 4 x 48 B chunks @ 15 ms/chunk = ~60 ms/row (~3.2 KB/s)
+    const rowDelayMs = isMock ? 3 : mode === 'hd' ? 6 : 15;
 
     this.busyPrinting = true;
     this.cancelRequested = false;
@@ -660,44 +663,83 @@ export class PrinterService {
       // 4. Compute expected CRC-8 over full raster payload
       const expectedCrc = crc8(raster);
 
-      // 5. Stream AE03 raster rows chunked <= preferredChunkSize
-      for (let row = 0; row < lines; row++) {
-        if (this.cancelRequested) {
-          try {
-            await transport.writeControl(makeCancelCommand());
-          } catch {
-            // Ignore
+      // Watch for early PRINT_COMPLETE (0xAA) if printer aborts mid-stream
+      let earlyComplete: ParsedNotification | null = null;
+      const earlyWaiter: PendingWaiter = {
+        resolve: (n: ParsedNotification) => {
+          earlyComplete = n;
+        },
+        reject: () => {},
+        timer: setTimeout(() => {}, 600_000),
+      };
+      const existingWaiters = this.waiters.get(CMD.PRINT_COMPLETE) ?? [];
+      existingWaiters.push(earlyWaiter);
+      this.waiters.set(CMD.PRINT_COMPLETE, existingWaiters);
+
+      try {
+        // 5. Stream AE03 raster rows chunked <= preferredChunkSize
+        for (let row = 0; row < lines; row++) {
+          if (this.cancelRequested) {
+            try {
+              await transport.writeControl(makeCancelCommand());
+            } catch {
+              // Ignore
+            }
+            throw new Error('Друк скасовано користувачем.');
           }
-          throw new Error('Друк скасовано користувачем.');
-        }
+          if (earlyComplete) {
+            break;
+          }
 
-        const rowStart = row * bytesPerRow;
-        const rowEnd = Math.min(rowStart + bytesPerRow, raster.length);
-        const chunkSize = Math.max(20, Math.min(48, transport.getPreferredChunkSize()));
+          const rowStart = row * bytesPerRow;
+          const rowEnd = Math.min(rowStart + bytesPerRow, raster.length);
+          const chunkSize = Math.max(20, Math.min(48, transport.getPreferredChunkSize()));
 
-        for (let offset = rowStart; offset < rowEnd; offset += chunkSize) {
-          const piece = raster.subarray(offset, Math.min(offset + chunkSize, rowEnd));
-          await this.writeDataWithRetry(piece);
-          if (!isMock && chunkSize < bytesPerRow && offset + chunkSize < rowEnd) {
-            await sleep(5);
+          for (let offset = rowStart; offset < rowEnd; offset += chunkSize) {
+            if (this.cancelRequested || earlyComplete) break;
+            const piece = raster.subarray(offset, Math.min(offset + chunkSize, rowEnd));
+            await this.writeDataWithRetry(piece);
+            if (!isMock) {
+              if (mode === 'hd') {
+                // Pace every 4bpp chunk proportionally (~15ms per 48B) to match physical head burn rate
+                const chunkDelayMs = Math.max(8, Math.ceil((piece.length / 48) * 15));
+                await sleep(chunkDelayMs);
+              } else if (chunkSize < bytesPerRow && offset + chunkSize < rowEnd) {
+                await sleep(6);
+              }
+            }
+          }
+
+          const sentRows = row + 1;
+          const percent = Math.min(92, Math.round(4 + (sentRows / lines) * 88));
+          if (sentRows === lines || sentRows % 4 === 0 || sentRows === 1) {
+            this.progress = {
+              phase: 'sending',
+              sentRows,
+              totalRows: lines,
+              percent,
+              message:
+                mode === 'hd'
+                  ? `HD-друк: ${sentRows}/${lines} рядків`
+                  : `Друк: ${sentRows}/${lines} рядків`,
+            };
+            this.emit();
+          }
+
+          if (rowDelayMs > 0 && !earlyComplete) {
+            await sleep(rowDelayMs);
           }
         }
-
-        const sentRows = row + 1;
-        const percent = Math.min(92, Math.round(4 + (sentRows / lines) * 88));
-        if (sentRows === lines || sentRows % 4 === 0 || sentRows === 1) {
-          this.progress = {
-            phase: 'sending',
-            sentRows,
-            totalRows: lines,
-            percent,
-            message: mode === 'hd' ? `HD-друк: ${sentRows}/${lines} рядків` : `Друк: ${sentRows}/${lines} рядків`,
-          };
-          this.emit();
-        }
-
-        if (rowDelayMs > 0) {
-          await sleep(rowDelayMs);
+      } finally {
+        clearTimeout(earlyWaiter.timer);
+        const list = this.waiters.get(CMD.PRINT_COMPLETE);
+        if (list) {
+          const next = list.filter((w) => w !== earlyWaiter);
+          if (next.length > 0) {
+            this.waiters.set(CMD.PRINT_COMPLETE, next);
+          } else {
+            this.waiters.delete(CMD.PRINT_COMPLETE);
+          }
         }
       }
 
@@ -711,12 +753,10 @@ export class PrinterService {
       };
       this.emit();
 
-      const waitMs = mode === 'hd' ? 10_000 + lines * 40 : 10_000 + lines * 15;
-      const completeNotif = await this.sendAndWait(
-        makeFlushCommand(),
-        CMD.PRINT_COMPLETE,
-        waitMs,
-      );
+      const waitMs = mode === 'hd' ? 15_000 + lines * 50 : 10_000 + lines * 15;
+      const completeNotif: ParsedNotification =
+        earlyComplete ??
+        (await this.sendAndWait(makeFlushCommand(), CMD.PRINT_COMPLETE, waitMs));
 
       const verification = verifyPrintCompleteCrc(completeNotif, expectedCrc);
       if (!verification.ok) {

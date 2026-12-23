@@ -411,8 +411,8 @@ export function renderRasterPreview(
 
 export function estimatePrintSeconds(lines: number, mode: PrintMode): number {
   const safeLines = Math.max(0, lines);
-  const perRowSec = mode === 'hd' ? 0.022 : 0.013;
-  const overhead = mode === 'hd' ? 2.0 : 1.5;
+  const perRowSec = mode === 'hd' ? 0.066 : 0.015;
+  const overhead = mode === 'hd' ? 2.5 : 1.5;
   return Math.round((overhead + safeLines * perRowSec) * 10) / 10;
 }
 
