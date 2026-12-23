@@ -955,19 +955,21 @@ export function PrintPreviewModal({
                 <Bluetooth className="h-4 w-4" />
                 Підключити принтер
               </button>
-              <button
-                type="button"
-                onClick={handleQuickDemoConnect}
-                className="flex h-11 items-center justify-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold transition-colors"
-                style={{
-                  backgroundColor: 'var(--elevated)',
-                  borderColor: 'var(--border-strong)',
-                  color: 'var(--ink)',
-                }}
-              >
-                <FlaskConical className="h-4 w-4" style={{ color: 'var(--warning)' }} />
-                Демо
-              </button>
+              {import.meta.env.DEV && (
+                <button
+                  type="button"
+                  onClick={handleQuickDemoConnect}
+                  className="flex h-11 items-center justify-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold transition-colors"
+                  style={{
+                    backgroundColor: 'var(--elevated)',
+                    borderColor: 'var(--border-strong)',
+                    color: 'var(--ink)',
+                  }}
+                >
+                  <FlaskConical className="h-4 w-4" style={{ color: 'var(--warning)' }} />
+                  Демо
+                </button>
+              )}
             </>
           ) : isPrinting ? (
             <button

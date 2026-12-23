@@ -220,7 +220,7 @@ export function BatchTab({
     if (!printer.isReadyToPrint) {
       setRunBanner({
         kind: 'warning',
-        text: 'Спочатку підключіть принтер або увімкніть демо-режим у верхній панелі.',
+        text: 'Спочатку підключіть принтер.',
       });
       return;
     }

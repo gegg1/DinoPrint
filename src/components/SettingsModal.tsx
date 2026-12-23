@@ -484,7 +484,7 @@ export function SettingsModal({
             </div>
             {!isConnected && (
               <p className="text-[11px]" style={{ color: 'var(--ink-secondary)' }}>
-                Підключіть принтер або увімкніть демо-режим для протяжки та тесту.
+                Підключіть принтер для протяжки та тесту.
               </p>
             )}
           </section>
@@ -692,33 +692,35 @@ export function SettingsModal({
               Посібник: заміна паперу та відрив
             </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                setDemoMode(!demoMode);
-                onNotify(!demoMode ? 'Демо-принтер увімкнено' : 'Демо-принтер вимкнено');
-              }}
-              className="flex h-11 w-full items-center justify-between rounded-xl border px-3.5 text-xs font-semibold"
-              style={{
-                backgroundColor: demoMode ? 'var(--warning-soft)' : 'var(--elevated)',
-                borderColor: demoMode ? 'var(--warning)' : 'var(--border)',
-                color: demoMode ? 'var(--warning)' : 'var(--ink)',
-              }}
-            >
-              <span className="flex items-center gap-2">
-                <FlaskConical className="h-4 w-4" />
-                Демо-принтер (без заліза)
-              </span>
-              <span
-                className="rounded px-2 py-0.5 text-[10px] font-bold"
+            {import.meta.env.DEV && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDemoMode(!demoMode);
+                  onNotify(!demoMode ? 'Демо-принтер увімкнено' : 'Демо-принтер вимкнено');
+                }}
+                className="flex h-11 w-full items-center justify-between rounded-xl border px-3.5 text-xs font-semibold"
                 style={{
-                  backgroundColor: demoMode ? 'var(--warning)' : 'var(--border-strong)',
-                  color: demoMode ? '#FFFFFF' : 'var(--surface)',
+                  backgroundColor: demoMode ? 'var(--warning-soft)' : 'var(--elevated)',
+                  borderColor: demoMode ? 'var(--warning)' : 'var(--border)',
+                  color: demoMode ? 'var(--warning)' : 'var(--ink)',
                 }}
               >
-                {demoMode ? 'УВІМК' : 'ВИМК'}
-              </span>
-            </button>
+                <span className="flex items-center gap-2">
+                  <FlaskConical className="h-4 w-4" />
+                  Демо-принтер (без заліза)
+                </span>
+                <span
+                  className="rounded px-2 py-0.5 text-[10px] font-bold"
+                  style={{
+                    backgroundColor: demoMode ? 'var(--warning)' : 'var(--border-strong)',
+                    color: demoMode ? '#FFFFFF' : 'var(--surface)',
+                  }}
+                >
+                  {demoMode ? 'УВІМК' : 'ВИМК'}
+                </span>
+              </button>
+            )}
 
             <button
               type="button"

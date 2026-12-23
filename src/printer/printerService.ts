@@ -374,6 +374,7 @@ export class PrinterService {
   }
 
   setDemoMode(enabled: boolean): void {
+    if (!import.meta.env.DEV) return;
     if (this.demoMode === enabled) return;
     if (this.connectionState === 'connected' || this.connectionState === 'printing') {
       void this.disconnect();

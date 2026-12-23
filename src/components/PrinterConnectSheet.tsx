@@ -273,24 +273,7 @@ export function PrinterConnectSheet({ open, onClose }: PrinterConnectSheetProps)
         >
           <MapPin className="mt-0.5 h-4 w-4 shrink-0" style={{ color: 'var(--ink-secondary)' }} />
           <div>
-            {platform === 'capacitor' ? (
-              <p>
-                У Android APK додаток автоматично вмикає <strong>Bluetooth</strong> і підключається
-                напряму за MAC <strong>{savedPrinter?.mac || DEFAULT_KNOWN_MAC}</strong> — без
-                авто-пошуку та без геолокації.
-              </p>
-            ) : supportsBluetooth ? (
-              <p>
-                Браузер сам не вміє вмикати Bluetooth/геолокацію — увімкніть їх вручну, потім
-                оберіть <strong>MXW01</strong> у вікні вибору. (В APK конект йде напряму за MAC.)
-              </p>
-            ) : (
-              <p>
-                Цей браузер не підтримує Web Bluetooth. Скористайтеся{' '}
-                <strong>Chrome на Android</strong>, APK-версією DinoPrint або{' '}
-                <strong>Демо-принтером</strong> нижче.
-              </p>
-            )}
+            <p>Увімкніть Bluetooth та геолокацію на час підключення.</p>
           </div>
         </div>
 
@@ -353,31 +336,33 @@ export function PrinterConnectSheet({ open, onClose }: PrinterConnectSheetProps)
             </button>
           )}
 
-          {/* Demo printer toggle */}
-          <button
-            type="button"
-            onClick={handleToggleDemo}
-            className="flex h-10 w-full items-center justify-between rounded-xl border px-3.5 text-sm font-medium transition-colors"
-            style={{
-              backgroundColor: demoMode ? 'var(--warning-soft)' : 'var(--elevated)',
-              borderColor: demoMode ? 'var(--warning)' : 'var(--border)',
-              color: demoMode ? 'var(--warning)' : 'var(--ink)',
-            }}
-          >
-            <span className="flex items-center gap-2">
-              <FlaskConical className="h-4 w-4" />
-              Демо-принтер (без заліза)
-            </span>
-            <span
-              className="rounded-md px-2 py-0.5 text-[11px] font-semibold"
+          {/* Demo printer toggle (dev only) */}
+          {import.meta.env.DEV && (
+            <button
+              type="button"
+              onClick={handleToggleDemo}
+              className="flex h-10 w-full items-center justify-between rounded-xl border px-3.5 text-sm font-medium transition-colors"
               style={{
-                backgroundColor: demoMode ? 'var(--warning)' : 'var(--border-strong)',
-                color: demoMode ? '#FFFFFF' : 'var(--surface)',
+                backgroundColor: demoMode ? 'var(--warning-soft)' : 'var(--elevated)',
+                borderColor: demoMode ? 'var(--warning)' : 'var(--border)',
+                color: demoMode ? 'var(--warning)' : 'var(--ink)',
               }}
             >
-              {demoMode ? 'УВІМК' : 'ВИМК'}
-            </span>
-          </button>
+              <span className="flex items-center gap-2">
+                <FlaskConical className="h-4 w-4" />
+                Демо-принтер (без заліза)
+              </span>
+              <span
+                className="rounded-md px-2 py-0.5 text-[11px] font-semibold"
+                style={{
+                  backgroundColor: demoMode ? 'var(--warning)' : 'var(--border-strong)',
+                  color: demoMode ? '#FFFFFF' : 'var(--surface)',
+                }}
+              >
+                {demoMode ? 'УВІМК' : 'ВИМК'}
+              </span>
+            </button>
+          )}
         </div>
       </div>
     </div>
