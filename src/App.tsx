@@ -3,7 +3,6 @@ import { Capacitor } from '@capacitor/core';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { CheckCircle2, AlertTriangle, X } from 'lucide-react';
 import { PrinterProvider } from './printer/usePrinter';
-import { printerService } from './printer/printerService';
 import { Header } from './components/Header';
 import { NavBar } from './components/NavBar';
 import { PrintPreviewModal } from './components/PrintPreviewModal';
@@ -44,7 +43,6 @@ interface PrintDefaults {
   defaultFastIntensity: number;
   defaultHdIntensity: number;
   paperType: PaperType;
-  marginCompensation: boolean;
 }
 
 const INITIAL_DEFAULTS: PrintDefaults = {
@@ -52,7 +50,6 @@ const INITIAL_DEFAULTS: PrintDefaults = {
   defaultFastIntensity: 93,
   defaultHdIntensity: 98,
   paperType: 'continuous',
-  marginCompensation: false,
 };
 
 function loadInitialTheme(): ThemeMode {
@@ -81,7 +78,6 @@ function loadInitialDefaults(): PrintDefaults {
           ? parsed.defaultHdIntensity
           : 98,
       paperType: parsed.paperType === 'labels' ? 'labels' : 'continuous',
-      marginCompensation: parsed.marginCompensation === true,
     };
   } catch {
     return INITIAL_DEFAULTS;
@@ -326,10 +322,6 @@ function AppShell() {
 
   const totalBatchCopies = batchItems.reduce((sum, i) => sum + i.copies, 0);
 
-  useEffect(() => {
-    printerService.setMarginCompensation(defaults.marginCompensation);
-  }, [defaults.marginCompensation]);
-
   return (
     <div
       className="flex h-full flex-col overflow-hidden"
@@ -459,7 +451,6 @@ function AppShell() {
         defaultFastIntensity={defaults.defaultFastIntensity}
         defaultHdIntensity={defaults.defaultHdIntensity}
         paperType={defaults.paperType}
-        marginCompensation={defaults.marginCompensation}
         onUpdateDefaults={handleUpdateDefaults}
         onOpenTutorials={() => setTutorialsOpen(true)}
         canInstallPwa={canInstallPwa}

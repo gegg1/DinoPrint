@@ -146,7 +146,6 @@ export class PrinterService {
   private lastError: string | null = null;
   private statusMessage: string | null = null;
   private demoMode = false;
-  private marginCompensation = false;
 
   private waiters = new Map<number, PendingWaiter[]>();
   private pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -766,47 +765,12 @@ export class PrinterService {
     }
   }
 
-  setMarginCompensation(enabled: boolean): void {
-    this.marginCompensation = enabled;
-  }
-
   async printCanvas(
     canvas: HTMLCanvasElement | HTMLImageElement,
     options?: Partial<PrintOptions>,
   ): Promise<void> {
     const resolved = resolvePrintOptions(options);
-    let source: HTMLCanvasElement | HTMLImageElement = canvas;
-
-    // Compensate physical head offset (paper exits mirrored along X on MXW01:
-    // adding 1 mm = 8 dots on canvas LEFT adds 1 mm to the 4 mm physical side -> 5 mm / 5 mm)
-    if (this.marginCompensation && typeof document !== 'undefined') {
-      const LEFT_COMP_DOTS = 8; // 1 mm at 8 dots/mm
-      const srcW =
-        source instanceof HTMLImageElement
-          ? source.naturalWidth || source.width || PRINTER_WIDTH
-          : source.width || PRINTER_WIDTH;
-      const srcH =
-        source instanceof HTMLImageElement
-          ? source.naturalHeight || source.height || 1
-          : source.height || 1;
-      const targetW = PRINTER_WIDTH - LEFT_COMP_DOTS; // 376 dots (47 mm)
-      const targetH = Math.max(1, Math.round(srcH * (targetW / Math.max(1, srcW))));
-
-      const compCanvas = document.createElement('canvas');
-      compCanvas.width = PRINTER_WIDTH;
-      compCanvas.height = targetH;
-      const ctx = compCanvas.getContext('2d');
-      if (ctx) {
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(0, 0, PRINTER_WIDTH, targetH);
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(source, 0, 0, srcW, srcH, LEFT_COMP_DOTS, 0, targetW, targetH);
-        source = compCanvas;
-      }
-    }
-
-    const { gray, width, height } = preprocessCanvasToGray(source, resolved);
+    const { gray, width, height } = preprocessCanvasToGray(canvas, resolved);
     const tailMm = resolved.paperType === 'labels' ? 0 : resolved.feedTailMm;
 
     if (resolved.mode === 'hd') {

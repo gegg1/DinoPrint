@@ -32,13 +32,11 @@ export interface SettingsModalProps {
   defaultFastIntensity: number;
   defaultHdIntensity: number;
   paperType: PaperType;
-  marginCompensation: boolean;
   onUpdateDefaults: (patch: {
     defaultMode?: PrintMode;
     defaultFastIntensity?: number;
     defaultHdIntensity?: number;
     paperType?: PaperType;
-    marginCompensation?: boolean;
   }) => void;
   onOpenTutorials: () => void;
   canInstallPwa: boolean;
@@ -61,7 +59,6 @@ export function SettingsModal({
   defaultFastIntensity,
   defaultHdIntensity,
   paperType,
-  marginCompensation,
   onUpdateDefaults,
   onOpenTutorials,
   canInstallPwa,
@@ -556,42 +553,6 @@ export function SettingsModal({
                 </button>
               </div>
             )}
-
-            {/* Physical Head Margin Compensation (5mm left / 4mm right -> 5mm / 5mm) */}
-            <button
-              type="button"
-              onClick={() => {
-                const next = !marginCompensation;
-                onUpdateDefaults({ marginCompensation: next });
-                onNotify(
-                  next
-                    ? 'Компенсацію зміщення увімкнено (5 мм / 5 мм)'
-                    : 'Компенсацію зміщення вимкнено'
-                );
-              }}
-              className="flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left text-xs transition-colors"
-              style={{
-                backgroundColor: marginCompensation ? 'var(--accent-soft)' : 'var(--elevated)',
-                borderColor: marginCompensation ? 'var(--accent)' : 'var(--border)',
-                color: marginCompensation ? 'var(--accent)' : 'var(--ink)',
-              }}
-            >
-              <div>
-                <p className="font-bold">Компенсація зміщення головки</p>
-                <p className="text-[11px] opacity-80">
-                  Вирівнює поля 5 мм / 4 мм до 5 мм / 5 мм
-                </p>
-              </div>
-              <span
-                className="shrink-0 rounded px-2 py-0.5 text-[10px] font-bold"
-                style={{
-                  backgroundColor: marginCompensation ? 'var(--accent)' : 'var(--border-strong)',
-                  color: marginCompensation ? '#FFFFFF' : 'var(--surface)',
-                }}
-              >
-                {marginCompensation ? 'УВІМК' : 'ВИМК'}
-              </span>
-            </button>
           </section>
 
           {/* Appearance */}
