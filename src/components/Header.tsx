@@ -12,7 +12,7 @@ import {
   Thermometer,
 } from 'lucide-react';
 import { usePrinter } from '../printer/usePrinter';
-import type { ThemeMode } from '../types';
+import { MAX_HEAD_TEMP_C, type ThemeMode } from '../types';
 
 export interface HeaderProps {
   theme: ThemeMode;
@@ -61,11 +61,11 @@ export function Header({
         borderColor: 'var(--border)',
       }}
     >
-      <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-2 px-3 sm:px-4">
+      <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-1.5 px-2.5 sm:gap-2 sm:px-4">
         {/* Brand stamp */}
-        <div className="flex min-w-0 items-center gap-2.5">
+        <div className="flex min-w-0 items-center gap-1.5 sm:gap-2.5">
           <div
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border sm:h-9 sm:w-9"
             style={{
               backgroundColor: 'var(--ink)',
               borderColor: 'var(--ink)',
@@ -73,7 +73,7 @@ export function Header({
             }}
             aria-hidden="true"
           >
-            <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none">
+            <svg viewBox="0 0 24 24" className="h-4 w-4 sm:h-5 sm:w-5" fill="none">
               <rect x="6" y="3" width="12" height="5" rx="1" fill="var(--accent)" />
               <rect x="4" y="6" width="16" height="9" rx="2" fill="currentColor" />
               <rect x="6.5" y="13" width="11" height="8" rx="1" fill="currentColor" stroke="#141413" strokeWidth="1.2" />
@@ -85,7 +85,7 @@ export function Header({
           <div className="min-w-0 leading-tight">
             <div className="flex items-center gap-1.5">
               <span
-                className="truncate text-[15px] font-bold tracking-tight"
+                className="truncate text-[13px] font-bold tracking-tight sm:text-[15px]"
                 style={{ color: 'var(--ink)' }}
               >
                 DinoPrint
@@ -112,12 +112,16 @@ export function Header({
         </div>
 
         {/* Center/Right actions */}
-        <div className="flex items-center gap-1.5 sm:gap-2">
+        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
           {/* Printer status pill */}
           <button
             type="button"
             onClick={onOpenConnect}
-            className="flex h-9 items-center gap-2 rounded-full border px-2.5 text-xs font-medium transition-colors sm:px-3"
+            className={`flex h-9 items-center rounded-full border font-medium transition-colors ${
+              isConnected
+                ? 'gap-2 px-2.5 text-xs sm:px-3'
+                : 'gap-1.5 px-2 text-[11px] sm:gap-2 sm:px-3 sm:text-xs'
+            }`}
             style={{
               backgroundColor: isPrinting
                 ? 'var(--accent-soft)'
@@ -176,7 +180,7 @@ export function Header({
                     className="font-mono-num hidden items-center gap-0.5 text-[11px] font-medium sm:flex"
                     style={{
                       color:
-                        headTempC > 45
+                        headTempC >= MAX_HEAD_TEMP_C
                           ? 'var(--danger)'
                           : 'var(--ink-secondary)',
                     }}
