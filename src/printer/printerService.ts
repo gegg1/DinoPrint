@@ -723,6 +723,16 @@ export class PrinterService {
     };
     this.emit();
 
+    let wakeLock: { release: () => Promise<void> } | null = null;
+    try {
+      const wl = (navigator as unknown as { wakeLock?: { request: (type: string) => Promise<{ release: () => Promise<void> }> } }).wakeLock;
+      if (wl) {
+        wakeLock = await wl.request('screen');
+      }
+    } catch {
+      // Optional; ignore if unsupported or page is already backgrounded
+    }
+
     try {
       // 1. Check status (0xA1) before printing
       let currentHeadTempC = this.status?.headTempC ?? 0;
@@ -910,6 +920,9 @@ export class PrinterService {
         throw new Error(msg);
       }
     } finally {
+      if (wakeLock) {
+        void wakeLock.release().catch(() => {});
+      }
       this.busyPrinting = false;
       this.cancelRequested = false;
       this.connectionState = this.transport?.isConnected() ? 'connected' : 'disconnected';
