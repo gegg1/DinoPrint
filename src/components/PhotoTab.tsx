@@ -6,18 +6,21 @@ import {
   Crop,
   FlipHorizontal2,
   FlipVertical2,
+  GripHorizontal,
   ImagePlus,
   Images,
   ListPlus,
-  Move,
+  Maximize2,
+  Minus,
   PenLine,
+  Plus,
   Printer,
   RotateCcw,
+  RotateCw,
   SlidersHorizontal,
   SunMedium,
   Trash2,
   X,
-  ZoomIn,
 } from 'lucide-react';
 import type { PreviewRequest } from '../types/app';
 import type { BatchItem } from '../types/batch';
@@ -27,6 +30,7 @@ import {
   type PhotoAdjustments,
 } from '../types/editor';
 import {
+  CANVAS_WIDTH,
   DOTS_PER_MM,
   createProcessedPhotoDataUrl,
   loadImage,
@@ -76,8 +80,13 @@ const ASPECT_OPTIONS: { id: PhotoAdjustments['cropAspect']; label: string }[] = 
   { id: 'polaroid', label: 'Polaroid' },
 ];
 
+const MIN_RECEIPT_HEIGHT = 200; // 25 mm
+const MAX_RECEIPT_HEIGHT = 2400; // 300 mm
+const MIN_ITEM_WIDTH = 56;
+const MAX_ITEM_WIDTH = 760;
+
 const SNAP_ANGLES = [-180, -90, 0, 90, 180] as const;
-const SNAP_THRESHOLD = 6;
+const SNAP_THRESHOLD = 5;
 
 function normalizeAngle(deg: number): number {
   let a = deg % 360;
@@ -96,8 +105,8 @@ function snapAngle(raw: number): { value: number; snapped: boolean } {
   return { value: norm, snapped: false };
 }
 
-function clampScale(s: number): number {
-  return Math.max(0.5, Math.min(3.5, Math.round(s * 100) / 100));
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
 }
 
 const MAX_SOURCE_SIDE = 1600;
@@ -145,18 +154,98 @@ function makeCleanName(filename: string): string {
   return filename.replace(/\.[^.]+$/, '').slice(0, 42) || 'Фото';
 }
 
-type ToolDrawer = 'none' | 'crop' | 'transform';
+interface ReceiptPhotoItem {
+  id: string;
+  name: string;
+  sourceUrl: string;
+  processedUrl: string;
+  aspect: number; // width / height
+  x: number; // center X in receipt dots (0..384)
+  y: number; // center Y in receipt dots (0..receiptHeight)
+  width: number; // physical width in receipt dots
+  height: number; // physical height in receipt dots
+  rotate: number; // degrees
+  flipX: boolean;
+  flipY: boolean;
+  adjustments: PhotoAdjustments;
+  presetId: string;
+}
 
-interface PointerPoint {
+async function renderProcessedBitmap(
+  sourceUrl: string,
+  adj: PhotoAdjustments
+): Promise<{ dataUrl: string; width: number; height: number; aspect: number }> {
+  const img = await loadImage(sourceUrl);
+  const frame = adj.cropAspect === 'polaroid' ? 'polaroid' : 'none';
+  // Physical transform (position, size, rotate, flip) is applied live on the receipt,
+  // so the processed bitmap only bakes crop + tone/sharpness/invert/polaroid.
+  const neutralAdj: PhotoAdjustments = {
+    ...adj,
+    rotate: 0,
+    flipX: false,
+    flipY: false,
+    scale: 1,
+    offsetX: 0,
+    offsetY: 0,
+  };
+  const res = await createProcessedPhotoDataUrl(img, neutralAdj, frame);
+  return {
+    dataUrl: res.dataUrl,
+    width: res.width,
+    height: res.height,
+    aspect: res.width / Math.max(1, res.height),
+  };
+}
+
+async function compositeReceiptToDataUrl(
+  items: ReceiptPhotoItem[],
+  receiptHeight: number
+): Promise<{ dataUrl: string; width: number; height: number }> {
+  const h = Math.max(MIN_RECEIPT_HEIGHT, Math.round(receiptHeight));
+  const canvas = document.createElement('canvas');
+  canvas.width = CANVAS_WIDTH;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D недоступний');
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, CANVAS_WIDTH, h);
+
+  for (const item of items) {
+    const img = await loadImage(item.processedUrl);
+    ctx.save();
+    ctx.translate(item.x, item.y);
+    if (item.rotate !== 0) {
+      ctx.rotate((item.rotate * Math.PI) / 180);
+    }
+    if (item.flipX || item.flipY) {
+      ctx.scale(item.flipX ? -1 : 1, item.flipY ? -1 : 1);
+    }
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, -item.width / 2, -item.height / 2, item.width, item.height);
+    ctx.restore();
+  }
+
+  return {
+    dataUrl: canvas.toDataURL('image/png'),
+    width: CANVAS_WIDTH,
+    height: h,
+  };
+}
+
+interface PointerPt {
   x: number;
   y: number;
 }
 
-interface GestureState {
-  mode: 'none' | 'pan' | 'pinch' | 'corner' | 'rotateHandle';
-  startOx: number;
-  startOy: number;
-  startScale: number;
+interface ItemGesture {
+  kind: 'none' | 'pan' | 'pinch' | 'corner' | 'rotate';
+  itemId: string;
+  startX: number;
+  startY: number;
+  startWidth: number;
+  startHeight: number;
   startRotate: number;
   startCenterX: number;
   startCenterY: number;
@@ -171,17 +260,39 @@ export function PhotoTab({
   onAddMultipleToBatch,
   onGoToBatch,
 }: PhotoTabProps) {
-  const galleryInputRef = useRef<HTMLInputElement | null>(null);
+  const addPhotoInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
-  const multiInputRef = useRef<HTMLInputElement | null>(null);
-  const paperBoxRef = useRef<HTMLDivElement | null>(null);
+  const multiBatchInputRef = useRef<HTMLInputElement | null>(null);
+  const receiptRef = useRef<HTMLDivElement | null>(null);
 
-  const pointersRef = useRef<Map<number, PointerPoint>>(new Map());
-  const gestureRef = useRef<GestureState>({
-    mode: 'none',
-    startOx: 0,
-    startOy: 0,
-    startScale: 1,
+  const [photos, setPhotos] = useState<ReceiptPhotoItem[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [receiptHeight, setReceiptHeight] = useState<number>(384);
+
+  const [showCrop, setShowCrop] = useState(false);
+  const [showTone, setShowTone] = useState(false);
+  const [isSnapped, setIsSnapped] = useState(true);
+  const [isBusy, setIsBusy] = useState(false);
+  const [isDraggingOver, setIsDraggingOver] = useState(false);
+  const [feedback, setFeedback] = useState<{
+    type: 'ok' | 'warn' | 'error';
+    text: string;
+  } | null>(null);
+
+  // Refs for instant 60fps pointer math without stale closures
+  const photosRef = useRef(photos);
+  photosRef.current = photos;
+  const receiptHeightRef = useRef(receiptHeight);
+  receiptHeightRef.current = receiptHeight;
+
+  const pointersRef = useRef<Map<number, PointerPt>>(new Map());
+  const gestureRef = useRef<ItemGesture>({
+    kind: 'none',
+    itemId: '',
+    startX: 0,
+    startY: 0,
+    startWidth: 384,
+    startHeight: 384,
     startRotate: 0,
     startCenterX: 0,
     startCenterY: 0,
@@ -189,29 +300,14 @@ export function PhotoTab({
     startAngle: 0,
   });
 
-  const [sourceUrl, setSourceUrl] = useState<string | null>(null);
-  const [sourceName, setSourceName] = useState<string>('Фото');
-  const [sourceDims, setSourceDims] = useState<{ w: number; h: number } | null>(null);
-  const [adjustments, setAdjustments] = useState<PhotoAdjustments>({
-    ...DEFAULT_PHOTO_ADJUSTMENTS,
-  });
-  const [activePreset, setActivePreset] = useState<string>('sharp');
-  const [openTool, setOpenTool] = useState<ToolDrawer>('none');
-  const [showTone, setShowTone] = useState(false);
-  const [isSnapped, setIsSnapped] = useState(true);
+  const resizeReceiptRef = useRef<{
+    active: boolean;
+    pointerId: number;
+    startClientY: number;
+    startHeight: number;
+  }>({ active: false, pointerId: -1, startClientY: 0, startHeight: 384 });
 
-  const [previewDataUrl, setPreviewDataUrl] = useState<string | null>(null);
-  const [previewHeight, setPreviewHeight] = useState<number>(384);
-  const [isProcessing, setIsProcessing] = useState(false);
-  const [isDraggingOver, setIsDraggingOver] = useState(false);
-  const [feedback, setFeedback] = useState<{
-    type: 'ok' | 'warn' | 'error';
-    text: string;
-  } | null>(null);
-
-  // Keep latest adjustments in a ref for safe multi-touch gesture math
-  const adjRef = useRef(adjustments);
-  adjRef.current = adjustments;
+  const selectedPhoto = photos.find((p) => p.id === selectedId) ?? null;
 
   const showFeedback = useCallback(
     (type: 'ok' | 'warn' | 'error', text: string) => {
@@ -226,30 +322,80 @@ export function PhotoTab({
     return () => window.clearTimeout(t);
   }, [feedback]);
 
-  const loadSingleFile = useCallback(
-    async (file: File) => {
-      if (!file.type.startsWith('image/')) {
+  const getDotsPerPx = (): number => {
+    const rect = receiptRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return 384 / 280;
+    return CANVAS_WIDTH / rect.width;
+  };
+
+  // Add 1 or more photos directly onto the current receipt
+  const addFilesToReceipt = useCallback(
+    async (files: FileList | File[]) => {
+      const imageFiles = Array.from(files).filter((f) => f.type.startsWith('image/'));
+      if (imageFiles.length === 0) {
         showFeedback('error', 'Оберіть файл зображення (JPG, PNG, WebP).');
         return;
       }
-      setIsProcessing(true);
+
+      setIsBusy(true);
       try {
-        const res = await readFileAsResizedDataUrl(file);
-        setSourceUrl(res.dataUrl);
-        setSourceName(makeCleanName(file.name));
-        setSourceDims({ w: res.width, h: res.height });
-        setAdjustments({ ...DEFAULT_PHOTO_ADJUSTMENTS });
-        setActivePreset('sharp');
-        setOpenTool('none');
-        setShowTone(false);
-        setIsSnapped(true);
+        const existing = photosRef.current;
+        const added: ReceiptPhotoItem[] = [];
+        let cursorY =
+          existing.length === 0
+            ? 0
+            : Math.max(...existing.map((p) => p.y + p.height / 2)) + 16;
+
+        for (const file of imageFiles) {
+          const raw = await readFileAsResizedDataUrl(file);
+          const adj: PhotoAdjustments = { ...DEFAULT_PHOTO_ADJUSTMENTS };
+          const processed = await renderProcessedBitmap(raw.dataUrl, adj);
+
+          // If first photo on empty receipt -> full width; if adding more -> slightly inset so it's obvious
+          const isFirstEver = existing.length === 0 && added.length === 0;
+          const itemW = isFirstEver ? CANVAS_WIDTH : Math.round(CANVAS_WIDTH * 0.84);
+          const itemH = Math.max(48, Math.round(itemW / processed.aspect));
+          const centerY = isFirstEver ? itemH / 2 : cursorY + itemH / 2;
+
+          added.push({
+            id: `p-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            name: makeCleanName(file.name),
+            sourceUrl: raw.dataUrl,
+            processedUrl: processed.dataUrl,
+            aspect: processed.aspect,
+            x: CANVAS_WIDTH / 2,
+            y: centerY,
+            width: itemW,
+            height: itemH,
+            rotate: 0,
+            flipX: false,
+            flipY: false,
+            adjustments: adj,
+            presetId: 'sharp',
+          });
+
+          cursorY = centerY + itemH / 2 + 16;
+        }
+
+        const nextPhotos = [...existing, ...added];
+        const neededH = Math.max(
+          MIN_RECEIPT_HEIGHT,
+          Math.min(
+            MAX_RECEIPT_HEIGHT,
+            Math.round(Math.max(...nextPhotos.map((p) => p.y + p.height / 2)) + (nextPhotos.length > 1 ? 20 : 0))
+          )
+        );
+
+        setPhotos(nextPhotos);
+        setSelectedId(added[added.length - 1].id);
+        setReceiptHeight((prev) => (existing.length === 0 ? neededH : Math.max(prev, neededH)));
       } catch (err) {
         showFeedback(
           'error',
-          err instanceof Error ? err.message : 'Помилка відкриття фото'
+          err instanceof Error ? err.message : 'Не вдалося відкрити фото'
         );
       } finally {
-        setIsProcessing(false);
+        setIsBusy(false);
       }
     },
     [showFeedback]
@@ -263,17 +409,12 @@ export function PhotoTab({
         showFeedback('error', 'Не знайдено файлів зображень.');
         return;
       }
-      setIsProcessing(true);
+      setIsBusy(true);
       try {
         const items: Omit<BatchItem, 'id' | 'addedAt'>[] = [];
         for (const file of imageFiles) {
           const raw = await readFileAsResizedDataUrl(file);
-          const img = await loadImage(raw.dataUrl);
-          const processed = await createProcessedPhotoDataUrl(
-            img,
-            DEFAULT_PHOTO_ADJUSTMENTS,
-            'none'
-          );
+          const processed = await renderProcessedBitmap(raw.dataUrl, DEFAULT_PHOTO_ADJUSTMENTS);
           items.push({
             name: makeCleanName(file.name),
             kind: 'photo',
@@ -295,102 +436,121 @@ export function PhotoTab({
           err instanceof Error ? err.message : 'Не вдалося обробити фото'
         );
       } finally {
-        setIsProcessing(false);
+        setIsBusy(false);
       }
     },
     [onAddMultipleToBatch, onGoToBatch, showFeedback]
   );
 
-  // Re-render 384px thermal preview whenever source or adjustments change
-  useEffect(() => {
-    if (!sourceUrl) {
-      setPreviewDataUrl(null);
-      return;
-    }
+  // Re-bake ONLY the selected photo's processed bitmap when tone/crop/invert changes
+  const updateSelectedAdjustments = useCallback(
+    async (patch: Partial<PhotoAdjustments>, nextPresetId?: string) => {
+      const target = photosRef.current.find((p) => p.id === selectedId);
+      if (!target) return;
 
-    let cancelled = false;
-    const timer = window.setTimeout(async () => {
-      setIsProcessing(true);
+      const nextAdj: PhotoAdjustments = { ...target.adjustments, ...patch };
+      const preset = nextPresetId ?? target.presetId;
+
+      // Optimistically update slider values immediately so sliders never feel laggy
+      setPhotos((prev) =>
+        prev.map((p) =>
+          p.id === target.id ? { ...p, adjustments: nextAdj, presetId: preset } : p
+        )
+      );
+
       try {
-        const img = await loadImage(sourceUrl);
-        const frame = adjustments.cropAspect === 'polaroid' ? 'polaroid' : 'none';
-        const res = await createProcessedPhotoDataUrl(img, adjustments, frame);
-        if (!cancelled) {
-          setPreviewDataUrl(res.dataUrl);
-          setPreviewHeight(res.height);
-        }
+        const processed = await renderProcessedBitmap(target.sourceUrl, nextAdj);
+        setPhotos((prev) =>
+          prev.map((p) => {
+            if (p.id !== target.id) return p;
+            const aspectChanged = Math.abs(p.aspect - processed.aspect) > 0.005;
+            const nextH = aspectChanged
+              ? Math.max(40, Math.round(p.width / processed.aspect))
+              : p.height;
+            return {
+              ...p,
+              processedUrl: processed.dataUrl,
+              aspect: processed.aspect,
+              height: nextH,
+            };
+          })
+        );
       } catch {
-        if (!cancelled) {
-          showFeedback('error', 'Не вдалося побудувати прев’ю фото.');
-        }
-      } finally {
-        if (!cancelled) setIsProcessing(false);
+        // ignore transient errors during rapid slider drag
       }
-    }, 40);
+    },
+    [selectedId]
+  );
 
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [sourceUrl, adjustments, showFeedback]);
+  const patchSelectedItem = useCallback(
+    (patch: Partial<ReceiptPhotoItem>) => {
+      if (!selectedId) return;
+      setPhotos((prev) =>
+        prev.map((p) => (p.id === selectedId ? { ...p, ...patch } : p))
+      );
+    },
+    [selectedId]
+  );
 
-  const updateAdj = <K extends keyof PhotoAdjustments>(
-    key: K,
-    value: PhotoAdjustments[K]
-  ) => {
-    if (key === 'brightness' || key === 'contrast' || key === 'gamma' || key === 'sharpen') {
-      setActivePreset('custom');
-    }
-    setAdjustments((prev) => ({ ...prev, [key]: value }));
-  };
+  const bringToFront = useCallback((id: string) => {
+    setSelectedId(id);
+    setPhotos((prev) => {
+      const idx = prev.findIndex((p) => p.id === id);
+      if (idx === -1 || idx === prev.length - 1) return prev;
+      const copy = [...prev];
+      const [item] = copy.splice(idx, 1);
+      copy.push(item);
+      return copy;
+    });
+  }, []);
 
-  const applyPreset = (preset: PresetDef) => {
-    setActivePreset(preset.id);
-    setAdjustments((prev) => ({ ...prev, ...preset.patch }));
-  };
+  const deleteSelectedPhoto = useCallback(() => {
+    if (!selectedId) return;
+    setPhotos((prev) => {
+      const next = prev.filter((p) => p.id !== selectedId);
+      setSelectedId(next.length > 0 ? next[next.length - 1].id : null);
+      return next;
+    });
+  }, [selectedId]);
 
-  const handleAngleChange = (rawVal: number) => {
-    const snapped = snapAngle(rawVal);
-    setIsSnapped(snapped.snapped);
-    setAdjustments((prev) => ({ ...prev, rotate: snapped.value }));
-  };
-
-  const handleResetTone = () => {
-    setActivePreset('sharp');
-    setAdjustments((prev) => ({
-      ...prev,
-      brightness: 0,
-      contrast: 10,
-      gamma: 1.1,
-      sharpen: 15,
-    }));
-  };
-
-  const handleResetTransform = () => {
+  const fitSelectedToWidth = useCallback(() => {
+    const target = photosRef.current.find((p) => p.id === selectedId);
+    if (!target) return;
+    const nextW = CANVAS_WIDTH;
+    const nextH = Math.max(48, Math.round(nextW / target.aspect));
     setIsSnapped(true);
-    setAdjustments((prev) => ({
-      ...prev,
-      rotate: 0,
-      flipX: false,
-      flipY: false,
-      invert: false,
-      scale: 1,
-      offsetX: 0,
-      offsetY: 0,
-    }));
-  };
+    setPhotos((prev) =>
+      prev.map((p) =>
+        p.id === target.id
+          ? {
+              ...p,
+              x: CANVAS_WIDTH / 2,
+              width: nextW,
+              height: nextH,
+              rotate: 0,
+              flipX: false,
+              flipY: false,
+            }
+          : p
+      )
+    );
+  }, [selectedId]);
 
-  // --- Multi-touch safe gesture handlers (1-finger pan, 2-finger pinch + rotate) ---
-  const initGestureFromPointers = () => {
+  // --- LIVE 60fps Multi-Touch & Handle Gestures ---
+  const initPhotoGesture = (itemId: string) => {
+    const item = photosRef.current.find((p) => p.id === itemId);
+    if (!item) return;
     const pts = Array.from(pointersRef.current.values());
-    const curr = adjRef.current;
+
     if (pts.length === 1) {
       gestureRef.current = {
-        mode: 'pan',
-        startOx: curr.offsetX ?? 0,
-        startOy: curr.offsetY ?? 0,
-        startScale: curr.scale ?? 1,
-        startRotate: curr.rotate ?? 0,
+        kind: 'pan',
+        itemId,
+        startX: item.x,
+        startY: item.y,
+        startWidth: item.width,
+        startHeight: item.height,
+        startRotate: item.rotate,
         startCenterX: pts[0].x,
         startCenterY: pts[0].y,
         startDist: 1,
@@ -398,228 +558,318 @@ export function PhotoTab({
       };
     } else if (pts.length >= 2) {
       const [p1, p2] = pts;
-      const cx = (p1.x + p2.x) / 2;
-      const cy = (p1.y + p2.y) / 2;
-      const dist = Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y));
-      const angle = (Math.atan2(p2.y - p1.y, p2.x - p1.x) * 180) / Math.PI;
       gestureRef.current = {
-        mode: 'pinch',
-        startOx: curr.offsetX ?? 0,
-        startOy: curr.offsetY ?? 0,
-        startScale: curr.scale ?? 1,
-        startRotate: curr.rotate ?? 0,
-        startCenterX: cx,
-        startCenterY: cy,
-        startDist: dist,
-        startAngle: angle,
+        kind: 'pinch',
+        itemId,
+        startX: item.x,
+        startY: item.y,
+        startWidth: item.width,
+        startHeight: item.height,
+        startRotate: item.rotate,
+        startCenterX: (p1.x + p2.x) / 2,
+        startCenterY: (p1.y + p2.y) / 2,
+        startDist: Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y)),
+        startAngle: (Math.atan2(p2.y - p1.y, p2.x - p1.x) * 180) / Math.PI,
       };
     } else {
-      gestureRef.current.mode = 'none';
+      gestureRef.current.kind = 'none';
     }
   };
 
-  const handlePaperPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (openTool !== 'transform') {
-      setOpenTool('transform');
-      return;
-    }
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // ignore if capture unsupported
-    }
-    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    initGestureFromPointers();
-  };
-
-  const handlePaperPointerMove = (e: React.PointerEvent<HTMLElement>) => {
-    if (!pointersRef.current.has(e.pointerId)) return;
-    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-
-    const g = gestureRef.current;
-    const pts = Array.from(pointersRef.current.values());
-
-    if (g.mode === 'corner' && pts.length >= 1) {
-      const rect = paperBoxRef.current?.getBoundingClientRect();
-      if (!rect) return;
-      const cx = rect.left + rect.width / 2;
-      const cy = rect.top + rect.height / 2;
-      const dist = Math.max(12, Math.hypot(pts[0].x - cx, pts[0].y - cy));
-      const nextScale = clampScale(g.startScale * (dist / Math.max(12, g.startDist)));
-      setAdjustments((prev) => ({ ...prev, scale: nextScale }));
-      return;
-    }
-
-    if (g.mode === 'rotateHandle' && pts.length >= 1) {
-      const rect = paperBoxRef.current?.getBoundingClientRect();
-      if (!rect) return;
-      const cx = rect.left + rect.width / 2;
-      const cy = rect.top + rect.height / 2;
-      const ang = (Math.atan2(pts[0].y - cy, pts[0].x - cx) * 180) / Math.PI;
-      const snapped = snapAngle(g.startRotate + (ang - g.startAngle));
-      setIsSnapped(snapped.snapped);
-      setAdjustments((prev) => ({ ...prev, rotate: snapped.value }));
-      return;
-    }
-
-    if (g.mode === 'pan' && pts.length === 1) {
-      const rect = paperBoxRef.current?.getBoundingClientRect();
-      const factor = rect && rect.width > 0 ? 384 / rect.width : 1.25;
-      const nextOx = Math.round(g.startOx + (pts[0].x - g.startCenterX) * factor);
-      const nextOy = Math.round(g.startOy + (pts[0].y - g.startCenterY) * factor);
-      setAdjustments((prev) => ({ ...prev, offsetX: nextOx, offsetY: nextOy }));
-      return;
-    }
-
-    if (g.mode === 'pinch' && pts.length >= 2) {
-      const [p1, p2] = pts;
-      const rect = paperBoxRef.current?.getBoundingClientRect();
-      const factor = rect && rect.width > 0 ? 384 / rect.width : 1.25;
-
-      const cx = (p1.x + p2.x) / 2;
-      const cy = (p1.y + p2.y) / 2;
-      const dist = Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y));
-      const angle = (Math.atan2(p2.y - p1.y, p2.x - p1.x) * 180) / Math.PI;
-
-      const nextOx = Math.round(g.startOx + (cx - g.startCenterX) * factor);
-      const nextOy = Math.round(g.startOy + (cy - g.startCenterY) * factor);
-      const nextScale = clampScale(g.startScale * (dist / Math.max(10, g.startDist)));
-      const snapped = snapAngle(g.startRotate + (angle - g.startAngle));
-
-      setIsSnapped(snapped.snapped);
-      setAdjustments((prev) => ({
-        ...prev,
-        offsetX: nextOx,
-        offsetY: nextOy,
-        scale: nextScale,
-        rotate: snapped.value,
-      }));
-    }
-  };
-
-  const handlePaperPointerUp = (e: React.PointerEvent<HTMLElement>) => {
-    pointersRef.current.delete(e.pointerId);
-    if (pointersRef.current.size === 0) {
-      gestureRef.current.mode = 'none';
-    } else {
-      initGestureFromPointers();
-    }
-  };
-
-  const startCornerDrag = (e: React.PointerEvent<HTMLButtonElement>) => {
+  const handlePhotoPointerDown = (
+    itemId: string,
+    e: React.PointerEvent<HTMLDivElement>
+  ) => {
     e.stopPropagation();
-    const rect = paperBoxRef.current?.getBoundingClientRect();
-    if (!rect) return;
+    bringToFront(itemId);
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
       // ignore
     }
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
-    const dist = Math.max(12, Math.hypot(e.clientX - cx, e.clientY - cy));
-    const curr = adjRef.current;
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    initPhotoGesture(itemId);
+  };
+
+  const startCornerResize = (
+    itemId: string,
+    e: React.PointerEvent<HTMLButtonElement>
+  ) => {
+    e.stopPropagation();
+    const item = photosRef.current.find((p) => p.id === itemId);
+    const rect = receiptRef.current?.getBoundingClientRect();
+    if (!item || !rect || rect.width <= 0) return;
+
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+
+    const pxPerDot = rect.width / CANVAS_WIDTH;
+    const centerClientX = rect.left + item.x * pxPerDot;
+    const centerClientY = rect.top + item.y * pxPerDot;
+    const dist = Math.max(10, Math.hypot(e.clientX - centerClientX, e.clientY - centerClientY));
 
     pointersRef.current.clear();
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     gestureRef.current = {
-      mode: 'corner',
-      startOx: curr.offsetX ?? 0,
-      startOy: curr.offsetY ?? 0,
-      startScale: curr.scale ?? 1,
-      startRotate: curr.rotate ?? 0,
-      startCenterX: cx,
-      startCenterY: cy,
+      kind: 'corner',
+      itemId,
+      startX: item.x,
+      startY: item.y,
+      startWidth: item.width,
+      startHeight: item.height,
+      startRotate: item.rotate,
+      startCenterX: centerClientX,
+      startCenterY: centerClientY,
       startDist: dist,
       startAngle: 0,
     };
   };
 
-  const startRotateHandleDrag = (e: React.PointerEvent<HTMLButtonElement>) => {
+  const startRotateKnob = (
+    itemId: string,
+    e: React.PointerEvent<HTMLButtonElement>
+  ) => {
     e.stopPropagation();
-    const rect = paperBoxRef.current?.getBoundingClientRect();
-    if (!rect) return;
+    const item = photosRef.current.find((p) => p.id === itemId);
+    const rect = receiptRef.current?.getBoundingClientRect();
+    if (!item || !rect || rect.width <= 0) return;
+
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
       // ignore
     }
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
-    const ang = (Math.atan2(e.clientY - cy, e.clientX - cx) * 180) / Math.PI;
-    const curr = adjRef.current;
+
+    const pxPerDot = rect.width / CANVAS_WIDTH;
+    const centerClientX = rect.left + item.x * pxPerDot;
+    const centerClientY = rect.top + item.y * pxPerDot;
+    const angle =
+      (Math.atan2(e.clientY - centerClientY, e.clientX - centerClientX) * 180) / Math.PI;
 
     pointersRef.current.clear();
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     gestureRef.current = {
-      mode: 'rotateHandle',
-      startOx: curr.offsetX ?? 0,
-      startOy: curr.offsetY ?? 0,
-      startScale: curr.scale ?? 1,
-      startRotate: curr.rotate ?? 0,
-      startCenterX: cx,
-      startCenterY: cy,
+      kind: 'rotate',
+      itemId,
+      startX: item.x,
+      startY: item.y,
+      startWidth: item.width,
+      startHeight: item.height,
+      startRotate: item.rotate,
+      startCenterX: centerClientX,
+      startCenterY: centerClientY,
       startDist: 1,
-      startAngle: ang,
+      startAngle: angle,
     };
   };
 
-  const handleOpenDecor = () => {
-    if (!sourceUrl || !sourceDims) return;
-    const frame = adjustments.cropAspect === 'polaroid' ? 'polaroid' : 'none';
-    onOpenInStudio({
-      id: `photo-${Date.now()}`,
-      source: 'photo',
-      dataUrl: sourceUrl,
-      width: sourceDims.w,
-      height: sourceDims.h,
-      adjustments: { ...adjustments },
-      frame,
-    });
-  };
+  const handlePhotoPointerMove = (e: React.PointerEvent<HTMLElement>) => {
+    if (!pointersRef.current.has(e.pointerId)) return;
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
-  const handlePreview = () => {
-    if (!previewDataUrl) return;
-    onPreview({
-      title: sourceName,
-      dataUrl: previewDataUrl,
-      kind: 'photo',
-      suggestedMode: 'fast',
-    });
-  };
+    const g = gestureRef.current;
+    if (g.kind === 'none') return;
 
-  const handleAddToBatch = () => {
-    if (!previewDataUrl) return;
-    const res = onAddToBatch({
-      name: sourceName,
-      kind: 'photo',
-      dataUrl: previewDataUrl,
-      width: 384,
-      height: previewHeight,
-      copies: 1,
-    });
-    if (!res.allowed) {
-      showFeedback('warn', res.reason ?? 'Не вдалося додати в чергу.');
-    } else {
-      showFeedback('ok', `«${sourceName}» додано в чергу.`);
+    const pts = Array.from(pointersRef.current.values());
+    const dotsPerPx = getDotsPerPx();
+
+    if (g.kind === 'pan' && pts.length === 1) {
+      const nextX = Math.round(g.startX + (pts[0].x - g.startCenterX) * dotsPerPx);
+      const nextY = Math.round(g.startY + (pts[0].y - g.startCenterY) * dotsPerPx);
+      setPhotos((prev) =>
+        prev.map((p) => (p.id === g.itemId ? { ...p, x: nextX, y: nextY } : p))
+      );
+      return;
+    }
+
+    if (g.kind === 'pinch' && pts.length >= 2) {
+      const [p1, p2] = pts;
+      const cx = (p1.x + p2.x) / 2;
+      const cy = (p1.y + p2.y) / 2;
+      const dist = Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+      const angle = (Math.atan2(p2.y - p1.y, p2.x - p1.x) * 180) / Math.PI;
+
+      const ratio = dist / Math.max(10, g.startDist);
+      const nextW = Math.round(clamp(g.startWidth * ratio, MIN_ITEM_WIDTH, MAX_ITEM_WIDTH));
+      const nextX = Math.round(g.startX + (cx - g.startCenterX) * dotsPerPx);
+      const nextY = Math.round(g.startY + (cy - g.startCenterY) * dotsPerPx);
+      const snapped = snapAngle(g.startRotate + (angle - g.startAngle));
+
+      setIsSnapped(snapped.snapped);
+      setPhotos((prev) =>
+        prev.map((p) =>
+          p.id === g.itemId
+            ? {
+                ...p,
+                x: nextX,
+                y: nextY,
+                width: nextW,
+                height: Math.max(36, Math.round(nextW / p.aspect)),
+                rotate: snapped.value,
+              }
+            : p
+        )
+      );
+      return;
+    }
+
+    if (g.kind === 'corner' && pts.length >= 1) {
+      const dist = Math.max(
+        10,
+        Math.hypot(pts[0].x - g.startCenterX, pts[0].y - g.startCenterY)
+      );
+      const ratio = dist / Math.max(10, g.startDist);
+      const nextW = Math.round(clamp(g.startWidth * ratio, MIN_ITEM_WIDTH, MAX_ITEM_WIDTH));
+      setPhotos((prev) =>
+        prev.map((p) =>
+          p.id === g.itemId
+            ? {
+                ...p,
+                width: nextW,
+                height: Math.max(36, Math.round(nextW / p.aspect)),
+              }
+            : p
+        )
+      );
+      return;
+    }
+
+    if (g.kind === 'rotate' && pts.length >= 1) {
+      const angle =
+        (Math.atan2(pts[0].y - g.startCenterY, pts[0].x - g.startCenterX) * 180) / Math.PI;
+      const snapped = snapAngle(g.startRotate + (angle - g.startAngle));
+      setIsSnapped(snapped.snapped);
+      setPhotos((prev) =>
+        prev.map((p) => (p.id === g.itemId ? { ...p, rotate: snapped.value } : p))
+      );
     }
   };
 
-  const heightMm = Math.round(previewHeight / DOTS_PER_MM);
-  const isTransformOpen = openTool === 'transform';
-  const isCropOpen = openTool === 'crop';
+  const handlePhotoPointerUp = (e: React.PointerEvent<HTMLElement>) => {
+    pointersRef.current.delete(e.pointerId);
+    if (pointersRef.current.size === 0) {
+      gestureRef.current.kind = 'none';
+    } else if (gestureRef.current.itemId) {
+      initPhotoGesture(gestureRef.current.itemId);
+    }
+  };
+
+  // --- LIVE 60fps Receipt Height Drag Handle ---
+  const handleReceiptResizeDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    resizeReceiptRef.current = {
+      active: true,
+      pointerId: e.pointerId,
+      startClientY: e.clientY,
+      startHeight: receiptHeightRef.current,
+    };
+  };
+
+  const handleReceiptResizeMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const r = resizeReceiptRef.current;
+    if (!r.active || r.pointerId !== e.pointerId) return;
+    const deltaDots = (e.clientY - r.startClientY) * getDotsPerPx();
+    const nextH = Math.round(
+      clamp(r.startHeight + deltaDots, MIN_RECEIPT_HEIGHT, MAX_RECEIPT_HEIGHT)
+    );
+    setReceiptHeight(nextH);
+  };
+
+  const handleReceiptResizeUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (resizeReceiptRef.current.pointerId === e.pointerId) {
+      resizeReceiptRef.current.active = false;
+    }
+  };
+
+  // --- Export / Print / Queue / Decor ---
+  const handlePreview = async () => {
+    if (photos.length === 0) return;
+    setIsBusy(true);
+    try {
+      const res = await compositeReceiptToDataUrl(photos, receiptHeight);
+      onPreview({
+        title: photos.length === 1 ? photos[0].name : `Колаж (${photos.length} фото)`,
+        dataUrl: res.dataUrl,
+        kind: 'photo',
+        suggestedMode: 'fast',
+      });
+    } catch {
+      showFeedback('error', 'Не вдалося підготувати чек до друку.');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleAddToBatch = async () => {
+    if (photos.length === 0) return;
+    setIsBusy(true);
+    try {
+      const res = await compositeReceiptToDataUrl(photos, receiptHeight);
+      const name = photos.length === 1 ? photos[0].name : `Колаж (${photos.length} фото)`;
+      const added = onAddToBatch({
+        name,
+        kind: 'photo',
+        dataUrl: res.dataUrl,
+        width: res.width,
+        height: res.height,
+        copies: 1,
+      });
+      if (!added.allowed) {
+        showFeedback('warn', added.reason ?? 'Не вдалося додати в чергу.');
+      } else {
+        showFeedback('ok', `«${name}» додано в чергу.`);
+      }
+    } catch {
+      showFeedback('error', 'Не вдалося додати в чергу.');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleOpenDecor = async () => {
+    if (photos.length === 0) return;
+    setIsBusy(true);
+    try {
+      const res = await compositeReceiptToDataUrl(photos, receiptHeight);
+      onOpenInStudio({
+        id: `photo-${Date.now()}`,
+        source: 'photo',
+        dataUrl: res.dataUrl,
+        width: res.width,
+        height: res.height,
+        adjustments: { ...DEFAULT_PHOTO_ADJUSTMENTS },
+        frame: 'none',
+      });
+    } catch {
+      showFeedback('error', 'Не вдалося відкрити оформлення.');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const heightMm = Math.round(receiptHeight / DOTS_PER_MM);
 
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-3 p-3 sm:p-4 lg:p-5">
-      {/* Hidden file pickers */}
+      {/* Hidden pickers */}
       <input
-        ref={galleryInputRef}
+        ref={addPhotoInputRef}
         type="file"
         accept="image/*"
+        multiple
         className="hidden"
         onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) void loadSingleFile(f);
+          if (e.target.files && e.target.files.length > 0) {
+            void addFilesToReceipt(e.target.files);
+          }
           e.target.value = '';
         }}
       />
@@ -630,13 +880,14 @@ export function PhotoTab({
         capture="environment"
         className="hidden"
         onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) void loadSingleFile(f);
+          if (e.target.files && e.target.files.length > 0) {
+            void addFilesToReceipt(e.target.files);
+          }
           e.target.value = '';
         }}
       />
       <input
-        ref={multiInputRef}
+        ref={multiBatchInputRef}
         type="file"
         accept="image/*"
         multiple
@@ -647,7 +898,7 @@ export function PhotoTab({
         }}
       />
 
-      {/* Feedback banner */}
+      {/* Feedback */}
       {feedback && (
         <div
           className="flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs font-medium"
@@ -684,7 +935,7 @@ export function PhotoTab({
         </div>
       )}
 
-      {!sourceUrl ? (
+      {photos.length === 0 ? (
         <div className="flex flex-col gap-3 pt-2">
           <div
             onDragOver={(e) => {
@@ -695,8 +946,9 @@ export function PhotoTab({
             onDrop={(e) => {
               e.preventDefault();
               setIsDraggingOver(false);
-              const f = e.dataTransfer.files?.[0];
-              if (f) void loadSingleFile(f);
+              if (e.dataTransfer.files.length > 0) {
+                void addFilesToReceipt(e.dataTransfer.files);
+              }
             }}
             className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed px-6 py-12 text-center transition-colors"
             style={{
@@ -718,13 +970,13 @@ export function PhotoTab({
               Оберіть фото
             </h2>
             <p className="mt-1 text-xs" style={{ color: 'var(--ink-secondary)' }}>
-              Автоматично під папір 48 мм
+              Можна обрати 1 або кілька фото на один чек
             </p>
 
             <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
               <button
                 type="button"
-                onClick={() => galleryInputRef.current?.click()}
+                onClick={() => addPhotoInputRef.current?.click()}
                 className="inline-flex h-11 items-center gap-2 rounded-xl px-5 text-sm font-semibold text-white"
                 style={{ backgroundColor: 'var(--accent)' }}
               >
@@ -749,8 +1001,8 @@ export function PhotoTab({
 
           <button
             type="button"
-            disabled={isProcessing}
-            onClick={() => multiInputRef.current?.click()}
+            disabled={isBusy}
+            onClick={() => multiBatchInputRef.current?.click()}
             className="flex h-11 items-center justify-center gap-2 rounded-xl border px-4 text-sm font-medium"
             style={{
               backgroundColor: 'var(--surface)',
@@ -759,7 +1011,7 @@ export function PhotoTab({
             }}
           >
             <Images className="h-4 w-4" style={{ color: 'var(--accent)' }} />
-            Кілька фото в чергу
+            Кілька фото окремо в чергу
           </button>
         </div>
       ) : (
@@ -770,48 +1022,83 @@ export function PhotoTab({
             borderColor: 'var(--border)',
           }}
         >
-          {/* Compact Top Bar */}
+          {/* Top Bar: Receipt Size (- / mm / +) + Add Photo to Receipt + Clear */}
           <div
-            className="flex items-center justify-between gap-2 border-b px-3 py-2"
+            className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2"
             style={{ borderColor: 'var(--border)' }}
           >
-            <div className="flex min-w-0 items-center gap-2">
-              <span
-                className="font-mono-num rounded-md border px-1.5 py-0.5 text-[11px] font-semibold"
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() =>
+                  setReceiptHeight((h) => clamp(h - 80, MIN_RECEIPT_HEIGHT, MAX_RECEIPT_HEIGHT))
+                }
+                className="flex h-7 w-7 items-center justify-center rounded-lg border"
                 style={{
                   backgroundColor: 'var(--elevated)',
                   borderColor: 'var(--border)',
-                  color: 'var(--ink-secondary)',
+                  color: 'var(--ink)',
                 }}
+                aria-label="Зменшити довжину чека"
               >
-                48 × {heightMm} мм
-              </span>
-              {isTransformOpen && (
-                <span className="truncate text-[11px] font-medium" style={{ color: 'var(--accent)' }}>
-                  2 пальці: зум + кут · кути: розмір
-                </span>
-              )}
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => galleryInputRef.current?.click()}
-                className="inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium"
+                <Minus className="h-3.5 w-3.5" />
+              </button>
+              <span
+                className="font-mono-num rounded-md border px-2 py-1 text-[11px] font-semibold"
                 style={{
                   backgroundColor: 'var(--elevated)',
                   borderColor: 'var(--border)',
                   color: 'var(--ink)',
                 }}
               >
-                <ImagePlus className="h-3.5 w-3.5" />
-                Інше
+                48 × {heightMm} мм
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  setReceiptHeight((h) => clamp(h + 80, MIN_RECEIPT_HEIGHT, MAX_RECEIPT_HEIGHT))
+                }
+                className="flex h-7 w-7 items-center justify-center rounded-lg border"
+                style={{
+                  backgroundColor: 'var(--elevated)',
+                  borderColor: 'var(--border)',
+                  color: 'var(--ink)',
+                }}
+                aria-label="Збільшити довжину чека"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => addPhotoInputRef.current?.click()}
+                className="inline-flex h-8 items-center gap-1 rounded-lg px-2.5 text-xs font-semibold text-white"
+                style={{ backgroundColor: 'var(--accent)' }}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Фото
+              </button>
+              <button
+                type="button"
+                onClick={() => cameraInputRef.current?.click()}
+                className="flex h-8 w-8 items-center justify-center rounded-lg border"
+                style={{
+                  backgroundColor: 'var(--elevated)',
+                  borderColor: 'var(--border)',
+                  color: 'var(--ink)',
+                }}
+                aria-label="Додати з камери"
+              >
+                <Camera className="h-3.5 w-3.5" />
               </button>
               <button
                 type="button"
                 onClick={() => {
-                  setSourceUrl(null);
-                  setPreviewDataUrl(null);
+                  setPhotos([]);
+                  setSelectedId(null);
+                  setShowCrop(false);
                 }}
                 className="flex h-8 w-8 items-center justify-center rounded-lg border"
                 style={{
@@ -819,19 +1106,23 @@ export function PhotoTab({
                   borderColor: 'var(--border)',
                   color: 'var(--danger)',
                 }}
-                aria-label="Видалити фото"
+                aria-label="Очистити чек"
               >
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
             </div>
           </div>
 
-          {/* Photo Preview Area */}
-          <div className="workspace-grid relative flex min-h-[280px] flex-col items-center justify-center overflow-hidden px-6 py-6">
-            {/* TOP overlay icons when Transform active: Mirror H, Mirror V, Invert, Reset */}
-            {isTransformOpen && (
+          {/* Live 60fps Physical Receipt Workspace */}
+          <div
+            onPointerDown={() => setSelectedId(null)}
+            className="workspace-grid relative flex min-h-[300px] flex-col items-center px-5 pb-7 pt-4"
+          >
+            {/* Floating quick icons for selected photo */}
+            {selectedPhoto ? (
               <div
-                className="mb-5 flex items-center gap-1.5 rounded-full border p-1 shadow-sm"
+                onPointerDown={(e) => e.stopPropagation()}
+                className="mb-3 flex items-center gap-1 rounded-full border p-1 shadow-sm"
                 style={{
                   backgroundColor: 'var(--surface)',
                   borderColor: 'var(--border-strong)',
@@ -839,226 +1130,285 @@ export function PhotoTab({
               >
                 <button
                   type="button"
-                  onClick={() => updateAdj('flipX', !adjustments.flipX)}
+                  onClick={() => patchSelectedItem({ flipX: !selectedPhoto.flipX })}
                   className="flex h-8 w-8 items-center justify-center rounded-full"
                   style={{
-                    backgroundColor: adjustments.flipX ? 'var(--accent-soft)' : 'transparent',
-                    color: adjustments.flipX ? 'var(--accent)' : 'var(--ink)',
+                    backgroundColor: selectedPhoto.flipX ? 'var(--accent-soft)' : 'transparent',
+                    color: selectedPhoto.flipX ? 'var(--accent)' : 'var(--ink)',
                   }}
-                  title="Дзеркало ↔"
-                  aria-label="Віддзеркалити по горизонталі"
+                  aria-label="Дзеркало по горизонталі"
                 >
                   <FlipHorizontal2 className="h-4 w-4" />
                 </button>
                 <button
                   type="button"
-                  onClick={() => updateAdj('flipY', !adjustments.flipY)}
+                  onClick={() => patchSelectedItem({ flipY: !selectedPhoto.flipY })}
                   className="flex h-8 w-8 items-center justify-center rounded-full"
                   style={{
-                    backgroundColor: adjustments.flipY ? 'var(--accent-soft)' : 'transparent',
-                    color: adjustments.flipY ? 'var(--accent)' : 'var(--ink)',
+                    backgroundColor: selectedPhoto.flipY ? 'var(--accent-soft)' : 'transparent',
+                    color: selectedPhoto.flipY ? 'var(--accent)' : 'var(--ink)',
                   }}
-                  title="Дзеркало ↕"
-                  aria-label="Віддзеркалити по вертикалі"
+                  aria-label="Дзеркало по вертикалі"
                 >
                   <FlipVertical2 className="h-4 w-4" />
                 </button>
                 <button
                   type="button"
-                  onClick={() => updateAdj('invert', !adjustments.invert)}
+                  onClick={() =>
+                    void updateSelectedAdjustments({
+                      invert: !selectedPhoto.adjustments.invert,
+                    })
+                  }
                   className="flex h-8 w-8 items-center justify-center rounded-full"
                   style={{
-                    backgroundColor: adjustments.invert ? 'var(--ink)' : 'transparent',
-                    color: adjustments.invert ? 'var(--surface)' : 'var(--ink)',
+                    backgroundColor: selectedPhoto.adjustments.invert
+                      ? 'var(--ink)'
+                      : 'transparent',
+                    color: selectedPhoto.adjustments.invert ? 'var(--surface)' : 'var(--ink)',
                   }}
-                  title="Інверсія"
-                  aria-label="Інверсія кольорів"
+                  aria-label="Інверсія"
                 >
                   <SunMedium className="h-4 w-4" />
                 </button>
                 <button
                   type="button"
-                  onClick={handleResetTransform}
+                  onClick={fitSelectedToWidth}
                   className="flex h-8 w-8 items-center justify-center rounded-full"
                   style={{ color: 'var(--ink-secondary)' }}
-                  title="Скинути"
-                  aria-label="Скинути трансформацію"
+                  title="На всю ширину"
+                  aria-label="На всю ширину"
                 >
-                  <RotateCcw className="h-3.5 w-3.5" />
+                  <Maximize2 className="h-3.5 w-3.5" />
                 </button>
+                <div className="mx-0.5 h-4 w-px" style={{ backgroundColor: 'var(--border)' }} />
+                <button
+                  type="button"
+                  onClick={deleteSelectedPhoto}
+                  className="flex h-8 w-8 items-center justify-center rounded-full"
+                  style={{ color: 'var(--danger)' }}
+                  aria-label="Видалити"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ) : (
+              <div className="mb-3 flex h-10 items-center text-[11px]" style={{ color: 'var(--ink-secondary)' }}>
+                Торкніться фото, щоб рухати, крутити або тягнути кути
               </div>
             )}
 
-            {/* Paper strip with 4 corner resize handles + top rotate handle */}
-            <div
-              ref={paperBoxRef}
-              onPointerDown={handlePaperPointerDown}
-              onPointerMove={handlePaperPointerMove}
-              onPointerUp={handlePaperPointerUp}
-              onPointerCancel={handlePaperPointerUp}
-              className="relative w-full max-w-[270px] select-none sm:max-w-[300px]"
-              style={{
-                touchAction: isTransformOpen ? 'none' : 'auto',
-                cursor: isTransformOpen ? 'grab' : 'pointer',
-              }}
-            >
+            {/* Physical Thermal Paper Receipt */}
+            <div className="relative w-full max-w-[276px] sm:max-w-[300px]">
               <div
-                className="thermal-paper thermal-paper-serrated w-full"
+                ref={receiptRef}
+                className="thermal-paper relative w-full select-none"
                 style={{
-                  outline: isTransformOpen ? '2px dashed var(--accent)' : 'none',
-                  outlineOffset: '3px',
+                  aspectRatio: `${CANVAS_WIDTH} / ${receiptHeight}`,
+                  backgroundColor: '#FFFFFF',
                 }}
               >
-                {previewDataUrl ? (
-                  <img
-                    src={previewDataUrl}
-                    alt="Прев’ю фото"
-                    draggable={false}
-                    className="block h-auto w-full"
-                    style={{ opacity: isProcessing ? 0.8 : 1 }}
-                  />
-                ) : (
-                  <div className="flex h-52 items-center justify-center text-xs text-neutral-500">
-                    Обробка…
+                {/* Clipped paper layer: photos crop cleanly to physical 48mm paper edges */}
+                <div className="absolute inset-0 overflow-hidden">
+                  {photos.map((item) => {
+                    const isSel = item.id === selectedId;
+                    return (
+                      <div
+                        key={item.id}
+                        onPointerDown={(e) => handlePhotoPointerDown(item.id, e)}
+                        onPointerMove={handlePhotoPointerMove}
+                        onPointerUp={handlePhotoPointerUp}
+                        onPointerCancel={handlePhotoPointerUp}
+                        className="absolute"
+                        style={{
+                          left: `${(item.x / CANVAS_WIDTH) * 100}%`,
+                          top: `${(item.y / receiptHeight) * 100}%`,
+                          width: `${(item.width / CANVAS_WIDTH) * 100}%`,
+                          height: `${(item.height / receiptHeight) * 100}%`,
+                          transform: `translate(-50%, -50%) rotate(${item.rotate}deg)`,
+                          touchAction: 'none',
+                          cursor: isSel ? 'grab' : 'pointer',
+                        }}
+                      >
+                        <img
+                          src={item.processedUrl}
+                          alt={item.name}
+                          draggable={false}
+                          className="pointer-events-none block h-full w-full object-fill"
+                          style={{
+                            transform: `scale(${item.flipX ? -1 : 1}, ${item.flipY ? -1 : 1})`,
+                          }}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Unclipped selection frame + 4 corner handles + top rotate knob */}
+                {selectedPhoto && (
+                  <div
+                    className="pointer-events-none absolute z-20"
+                    style={{
+                      left: `${(selectedPhoto.x / CANVAS_WIDTH) * 100}%`,
+                      top: `${(selectedPhoto.y / receiptHeight) * 100}%`,
+                      width: `${(selectedPhoto.width / CANVAS_WIDTH) * 100}%`,
+                      height: `${(selectedPhoto.height / receiptHeight) * 100}%`,
+                      transform: `translate(-50%, -50%) rotate(${selectedPhoto.rotate}deg)`,
+                      border: '2px solid var(--accent)',
+                    }}
+                  >
+                    {/* Top Rotate Knob */}
+                    <button
+                      type="button"
+                      onPointerDown={(e) => startRotateKnob(selectedPhoto.id, e)}
+                      onPointerMove={handlePhotoPointerMove}
+                      onPointerUp={handlePhotoPointerUp}
+                      onPointerCancel={handlePhotoPointerUp}
+                      aria-label="Повернути"
+                      className="pointer-events-auto absolute -top-8 left-1/2 flex h-8 w-8 -translate-x-1/2 items-center justify-center"
+                      style={{ touchAction: 'none' }}
+                    >
+                      <span
+                        className="flex h-5 w-5 items-center justify-center rounded-full border-2 shadow"
+                        style={{
+                          backgroundColor: 'var(--surface)',
+                          borderColor: 'var(--accent)',
+                          color: 'var(--accent)',
+                        }}
+                      >
+                        <RotateCw className="h-2.5 w-2.5" />
+                      </span>
+                    </button>
+
+                    {/* 4 Touch-Friendly Corner Resize Handles */}
+                    {[
+                      '-left-4 -top-4',
+                      '-right-4 -top-4',
+                      '-left-4 -bottom-4',
+                      '-right-4 -bottom-4',
+                    ].map((pos) => (
+                      <button
+                        key={pos}
+                        type="button"
+                        onPointerDown={(e) => startCornerResize(selectedPhoto.id, e)}
+                        onPointerMove={handlePhotoPointerMove}
+                        onPointerUp={handlePhotoPointerUp}
+                        onPointerCancel={handlePhotoPointerUp}
+                        aria-label="Змінити розмір"
+                        className={`pointer-events-auto absolute ${pos} flex h-8 w-8 items-center justify-center`}
+                        style={{ touchAction: 'none' }}
+                      >
+                        <span
+                          className="h-4 w-4 rounded-full border-2 shadow"
+                          style={{
+                            backgroundColor: 'var(--accent)',
+                            borderColor: '#FFFFFF',
+                          }}
+                        />
+                      </button>
+                    ))}
                   </div>
                 )}
               </div>
 
-              {/* Transform Handles (4 Corners for Scale + Top Knob for Rotation) */}
-              {isTransformOpen && (
-                <>
-                  {/* Top Rotate Knob */}
-                  <button
-                    type="button"
-                    onPointerDown={startRotateHandleDrag}
-                    onPointerMove={handlePaperPointerMove}
-                    onPointerUp={handlePaperPointerUp}
-                    onPointerCancel={handlePaperPointerUp}
-                    aria-label="Повернути фото"
-                    className="absolute -top-6 left-1/2 flex h-5 w-5 -translate-x-1/2 items-center justify-center rounded-full border-2 shadow"
-                    style={{
-                      backgroundColor: 'var(--surface)',
-                      borderColor: 'var(--accent)',
-                      touchAction: 'none',
-                    }}
-                  />
-
-                  {/* 4 Corner Resize Handles */}
-                  {[
-                    '-left-2.5 -top-2.5',
-                    '-right-2.5 -top-2.5',
-                    '-left-2.5 -bottom-2.5',
-                    '-right-2.5 -bottom-2.5',
-                  ].map((pos) => (
-                    <button
-                      key={pos}
-                      type="button"
-                      onPointerDown={startCornerDrag}
-                      onPointerMove={handlePaperPointerMove}
-                      onPointerUp={handlePaperPointerUp}
-                      onPointerCancel={handlePaperPointerUp}
-                      aria-label="Змінити розмір фото"
-                      className={`absolute ${pos} h-5 w-5 rounded-full border-2 shadow`}
-                      style={{
-                        backgroundColor: 'var(--accent)',
-                        borderColor: '#FFFFFF',
-                        touchAction: 'none',
-                      }}
-                    />
-                  ))}
-                </>
-              )}
-            </div>
-
-            {/* BOTTOM overlay when Transform active: Scale + Snap-to-90° Rotation */}
-            {isTransformOpen && (
+              {/* Draggable Bottom Handle to Resize the Receipt Length Live */}
               <div
-                className="mt-5 w-full max-w-[310px] space-y-2 rounded-xl border p-2.5 shadow-sm"
+                onPointerDown={handleReceiptResizeDown}
+                onPointerMove={handleReceiptResizeMove}
+                onPointerUp={handleReceiptResizeUp}
+                onPointerCancel={handleReceiptResizeUp}
+                className="mt-1 flex h-8 w-full cursor-ns-resize items-center justify-center gap-1.5 rounded-b-xl border border-t-0 select-none"
                 style={{
                   backgroundColor: 'var(--surface)',
                   borderColor: 'var(--border-strong)',
+                  color: 'var(--ink-secondary)',
+                  touchAction: 'none',
                 }}
               >
-                <div className="flex items-center gap-2 text-[11px]">
-                  <ZoomIn className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--ink-secondary)' }} />
-                  <input
-                    type="range"
-                    min={0.5}
-                    max={3.5}
-                    step={0.05}
-                    value={adjustments.scale ?? 1}
-                    onChange={(e) => updateAdj('scale', Number(e.target.value))}
-                    className="dino-slider flex-1"
-                    aria-label="Масштаб фото"
-                  />
-                  <span className="font-mono-num w-10 text-right font-semibold">
-                    {Math.round((adjustments.scale ?? 1) * 100)}%
-                  </span>
-                </div>
+                <GripHorizontal className="h-4 w-4" style={{ color: 'var(--accent)' }} />
+                <span className="text-[11px] font-semibold">
+                  Потягни довжину чека ({heightMm} мм)
+                </span>
+              </div>
+            </div>
 
-                <div className="flex items-center gap-2 text-[11px]">
-                  <span className="w-11 shrink-0 font-medium" style={{ color: 'var(--ink-secondary)' }}>
-                    Кут
-                  </span>
-                  <input
-                    type="range"
-                    min={-180}
-                    max={180}
-                    step={1}
-                    value={adjustments.rotate}
-                    onChange={(e) => handleAngleChange(Number(e.target.value))}
-                    className="dino-slider flex-1"
-                    aria-label="Поворот фото"
-                  />
-                  <span
-                    className="font-mono-num w-11 text-right font-bold"
-                    style={{ color: isSnapped ? 'var(--accent)' : 'var(--ink)' }}
-                  >
-                    {adjustments.rotate}°
-                  </span>
-                </div>
+            {/* Bottom Rotation Slider (when photo selected) with 90° snap */}
+            {selectedPhoto && (
+              <div
+                onPointerDown={(e) => e.stopPropagation()}
+                className="mt-3 flex w-full max-w-[300px] items-center gap-2 rounded-xl border px-3 py-2 text-[11px]"
+                style={{
+                  backgroundColor: 'var(--surface)',
+                  borderColor: 'var(--border)',
+                }}
+              >
+                <span className="shrink-0 font-medium" style={{ color: 'var(--ink-secondary)' }}>
+                  Кут
+                </span>
+                <input
+                  type="range"
+                  min={-180}
+                  max={180}
+                  step={1}
+                  value={selectedPhoto.rotate}
+                  onChange={(e) => {
+                    const snapped = snapAngle(Number(e.target.value));
+                    setIsSnapped(snapped.snapped);
+                    patchSelectedItem({ rotate: snapped.value });
+                  }}
+                  className="dino-slider flex-1"
+                  aria-label="Поворот фото"
+                />
+                <span
+                  className="font-mono-num w-10 text-right font-bold"
+                  style={{ color: isSnapped ? 'var(--accent)' : 'var(--ink)' }}
+                >
+                  {selectedPhoto.rotate}°
+                </span>
               </div>
             )}
           </div>
 
-          {/* Presets Row (clean: no Портрет HD) */}
-          <div
-            className="flex items-center gap-1.5 border-t px-3 py-2"
-            style={{ borderColor: 'var(--border)' }}
-          >
-            {PHOTO_PRESETS.map((p) => {
-              const active = activePreset === p.id;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => applyPreset(p)}
-                  className="flex-1 rounded-lg border py-1.5 text-xs font-semibold transition-colors"
-                  style={{
-                    backgroundColor: active ? 'var(--ink)' : 'var(--elevated)',
-                    borderColor: active ? 'var(--ink)' : 'var(--border)',
-                    color: active ? 'var(--surface)' : 'var(--ink)',
-                  }}
-                >
-                  {p.label}
-                </button>
-              );
-            })}
-          </div>
+          {/* Presets Row (applies to selected photo) */}
+          {selectedPhoto && (
+            <div
+              className="flex items-center gap-1.5 border-t px-3 py-2"
+              style={{ borderColor: 'var(--border)' }}
+            >
+              {PHOTO_PRESETS.map((p) => {
+                const active = selectedPhoto.presetId === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => void updateSelectedAdjustments(p.patch, p.id)}
+                    className="flex-1 rounded-lg border py-1.5 text-xs font-semibold transition-colors"
+                    style={{
+                      backgroundColor: active ? 'var(--ink)' : 'var(--elevated)',
+                      borderColor: active ? 'var(--ink)' : 'var(--border)',
+                      color: active ? 'var(--surface)' : 'var(--ink)',
+                    }}
+                  >
+                    {p.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
-          {/* Compact Icon Tool Strip */}
+          {/* Compact Tool Icons: Crop, Add Photo, Decor */}
           <div
             className="grid grid-cols-3 gap-1.5 border-t px-3 py-2"
             style={{ borderColor: 'var(--border)', backgroundColor: 'var(--bg)' }}
           >
             <button
               type="button"
-              onClick={() => setOpenTool(isCropOpen ? 'none' : 'crop')}
-              className="flex flex-col items-center gap-0.5 rounded-xl border py-2 text-[11px] font-semibold"
+              disabled={!selectedPhoto}
+              onClick={() => setShowCrop((v) => !v)}
+              className="flex flex-col items-center gap-0.5 rounded-xl border py-2 text-[11px] font-semibold disabled:opacity-40"
               style={{
-                backgroundColor: isCropOpen ? 'var(--accent-soft)' : 'var(--surface)',
-                borderColor: isCropOpen ? 'var(--accent)' : 'var(--border)',
-                color: isCropOpen ? 'var(--accent)' : 'var(--ink)',
+                backgroundColor: showCrop ? 'var(--accent-soft)' : 'var(--surface)',
+                borderColor: showCrop ? 'var(--accent)' : 'var(--border)',
+                color: showCrop ? 'var(--accent)' : 'var(--ink)',
               }}
             >
               <Crop className="h-4 w-4" />
@@ -1067,22 +1417,23 @@ export function PhotoTab({
 
             <button
               type="button"
-              onClick={() => setOpenTool(isTransformOpen ? 'none' : 'transform')}
+              onClick={() => addPhotoInputRef.current?.click()}
               className="flex flex-col items-center gap-0.5 rounded-xl border py-2 text-[11px] font-semibold"
               style={{
-                backgroundColor: isTransformOpen ? 'var(--accent-soft)' : 'var(--surface)',
-                borderColor: isTransformOpen ? 'var(--accent)' : 'var(--border)',
-                color: isTransformOpen ? 'var(--accent)' : 'var(--ink)',
+                backgroundColor: 'var(--surface)',
+                borderColor: 'var(--border)',
+                color: 'var(--ink)',
               }}
             >
-              <Move className="h-4 w-4" />
-              <span>Трансформ</span>
+              <ImagePlus className="h-4 w-4" style={{ color: 'var(--accent)' }} />
+              <span>+ Ще фото</span>
             </button>
 
             <button
               type="button"
-              onClick={handleOpenDecor}
-              className="flex flex-col items-center gap-0.5 rounded-xl border py-2 text-[11px] font-semibold"
+              disabled={isBusy}
+              onClick={() => void handleOpenDecor()}
+              className="flex flex-col items-center gap-0.5 rounded-xl border py-2 text-[11px] font-semibold disabled:opacity-40"
               style={{
                 backgroundColor: 'var(--surface)',
                 borderColor: 'var(--border)',
@@ -1094,19 +1445,19 @@ export function PhotoTab({
             </button>
           </div>
 
-          {/* Crop aspect selector */}
-          {isCropOpen && (
+          {/* Crop Aspect Selector */}
+          {showCrop && selectedPhoto && (
             <div
               className="flex flex-wrap justify-center gap-1.5 border-t px-3 py-2.5"
               style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}
             >
               {ASPECT_OPTIONS.map((opt) => {
-                const active = adjustments.cropAspect === opt.id;
+                const active = selectedPhoto.adjustments.cropAspect === opt.id;
                 return (
                   <button
                     key={opt.id}
                     type="button"
-                    onClick={() => updateAdj('cropAspect', opt.id)}
+                    onClick={() => void updateSelectedAdjustments({ cropAspect: opt.id })}
                     className="rounded-lg border px-3 py-1.5 text-xs font-semibold"
                     style={{
                       backgroundColor: active ? 'var(--ink)' : 'var(--elevated)',
@@ -1122,101 +1473,139 @@ export function PhotoTab({
           )}
 
           {/* Collapsible Tone & Sharpness */}
-          <div className="border-t" style={{ borderColor: 'var(--border)' }}>
-            <button
-              type="button"
-              onClick={() => setShowTone((v) => !v)}
-              className="flex w-full items-center justify-between px-3.5 py-2.5 text-xs font-semibold"
-              style={{ color: 'var(--ink-secondary)' }}
-            >
-              <span className="flex items-center gap-1.5">
-                <SlidersHorizontal className="h-3.5 w-3.5" />
-                Тон і чіткість
-              </span>
-              {showTone ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-            </button>
+          {selectedPhoto && (
+            <div className="border-t" style={{ borderColor: 'var(--border)' }}>
+              <button
+                type="button"
+                onClick={() => setShowTone((v) => !v)}
+                className="flex w-full items-center justify-between px-3.5 py-2.5 text-xs font-semibold"
+                style={{ color: 'var(--ink-secondary)' }}
+              >
+                <span className="flex items-center gap-1.5">
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  Тон і чіткість
+                </span>
+                {showTone ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+              </button>
 
-            {showTone && (
-              <div className="space-y-3 border-t px-3.5 pb-3.5 pt-2.5 text-xs" style={{ borderColor: 'var(--border)' }}>
-                <div>
-                  <div className="mb-1 flex justify-between">
-                    <span style={{ color: 'var(--ink-secondary)' }}>Яскравість</span>
-                    <span className="font-mono-num font-semibold">{adjustments.brightness}</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={-100}
-                    max={100}
-                    value={adjustments.brightness}
-                    onChange={(e) => updateAdj('brightness', Number(e.target.value))}
-                    className="dino-slider w-full"
-                  />
-                </div>
-                <div>
-                  <div className="mb-1 flex justify-between">
-                    <span style={{ color: 'var(--ink-secondary)' }}>Контраст</span>
-                    <span className="font-mono-num font-semibold">{adjustments.contrast}</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={-100}
-                    max={100}
-                    value={adjustments.contrast}
-                    onChange={(e) => updateAdj('contrast', Number(e.target.value))}
-                    className="dino-slider w-full"
-                  />
-                </div>
-                <div>
-                  <div className="mb-1 flex justify-between">
-                    <span style={{ color: 'var(--ink-secondary)' }}>Гамма</span>
-                    <span className="font-mono-num font-semibold">{adjustments.gamma.toFixed(2)}</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0.5}
-                    max={2.0}
-                    step={0.05}
-                    value={adjustments.gamma}
-                    onChange={(e) => updateAdj('gamma', Number(e.target.value))}
-                    className="dino-slider w-full"
-                  />
-                </div>
-                <div>
-                  <div className="mb-1 flex justify-between">
-                    <span style={{ color: 'var(--ink-secondary)' }}>Різкість</span>
-                    <span className="font-mono-num font-semibold">{adjustments.sharpen}</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={adjustments.sharpen}
-                    onChange={(e) => updateAdj('sharpen', Number(e.target.value))}
-                    className="dino-slider w-full"
-                  />
-                </div>
-                <button
-                  type="button"
-                  onClick={handleResetTone}
-                  className="inline-flex items-center gap-1 text-xs font-medium"
-                  style={{ color: 'var(--accent)' }}
+              {showTone && (
+                <div
+                  className="space-y-3 border-t px-3.5 pb-3.5 pt-2.5 text-xs"
+                  style={{ borderColor: 'var(--border)' }}
                 >
-                  <RotateCcw className="h-3 w-3" />
-                  Скинути тон
-                </button>
-              </div>
-            )}
-          </div>
+                  <div>
+                    <div className="mb-1 flex justify-between">
+                      <span style={{ color: 'var(--ink-secondary)' }}>Яскравість</span>
+                      <span className="font-mono-num font-semibold">
+                        {selectedPhoto.adjustments.brightness}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-100}
+                      max={100}
+                      value={selectedPhoto.adjustments.brightness}
+                      onChange={(e) =>
+                        void updateSelectedAdjustments(
+                          { brightness: Number(e.target.value) },
+                          'custom'
+                        )
+                      }
+                      className="dino-slider w-full"
+                    />
+                  </div>
+                  <div>
+                    <div className="mb-1 flex justify-between">
+                      <span style={{ color: 'var(--ink-secondary)' }}>Контраст</span>
+                      <span className="font-mono-num font-semibold">
+                        {selectedPhoto.adjustments.contrast}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-100}
+                      max={100}
+                      value={selectedPhoto.adjustments.contrast}
+                      onChange={(e) =>
+                        void updateSelectedAdjustments(
+                          { contrast: Number(e.target.value) },
+                          'custom'
+                        )
+                      }
+                      className="dino-slider w-full"
+                    />
+                  </div>
+                  <div>
+                    <div className="mb-1 flex justify-between">
+                      <span style={{ color: 'var(--ink-secondary)' }}>Гамма</span>
+                      <span className="font-mono-num font-semibold">
+                        {selectedPhoto.adjustments.gamma.toFixed(2)}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.5}
+                      max={2.0}
+                      step={0.05}
+                      value={selectedPhoto.adjustments.gamma}
+                      onChange={(e) =>
+                        void updateSelectedAdjustments(
+                          { gamma: Number(e.target.value) },
+                          'custom'
+                        )
+                      }
+                      className="dino-slider w-full"
+                    />
+                  </div>
+                  <div>
+                    <div className="mb-1 flex justify-between">
+                      <span style={{ color: 'var(--ink-secondary)' }}>Різкість</span>
+                      <span className="font-mono-num font-semibold">
+                        {selectedPhoto.adjustments.sharpen}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={selectedPhoto.adjustments.sharpen}
+                      onChange={(e) =>
+                        void updateSelectedAdjustments(
+                          { sharpen: Number(e.target.value) },
+                          'custom'
+                        )
+                      }
+                      className="dino-slider w-full"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void updateSelectedAdjustments(
+                        { brightness: 0, contrast: 10, gamma: 1.1, sharpen: 15 },
+                        'sharp'
+                      )
+                    }
+                    className="inline-flex items-center gap-1 text-xs font-medium"
+                    style={{ color: 'var(--accent)' }}
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    Скинути тон
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
 
-          {/* Primary Action Bar */}
+          {/* Primary Print & Batch Bar */}
           <div
             className="flex gap-2 border-t p-3"
             style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}
           >
             <button
               type="button"
-              disabled={!previewDataUrl || isProcessing}
-              onClick={handlePreview}
+              disabled={isBusy}
+              onClick={() => void handlePreview()}
               className="flex h-11 flex-1 items-center justify-center gap-2 rounded-xl text-sm font-semibold text-white disabled:opacity-50"
               style={{ backgroundColor: 'var(--accent)' }}
             >
@@ -1225,8 +1614,8 @@ export function PhotoTab({
             </button>
             <button
               type="button"
-              disabled={!previewDataUrl || isProcessing}
-              onClick={handleAddToBatch}
+              disabled={isBusy}
+              onClick={() => void handleAddToBatch()}
               className="flex h-11 items-center justify-center gap-1.5 rounded-xl border px-3.5 text-sm font-semibold disabled:opacity-50"
               style={{
                 backgroundColor: 'var(--elevated)',
