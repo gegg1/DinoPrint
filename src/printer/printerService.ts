@@ -116,6 +116,14 @@ function createInitialStatus(): PrinterStatus {
   };
 }
 
+function toHardwareIntensity(uiPct: number, mode: PrintMode): number {
+  if (mode !== 'hd') return uiPct;
+  if (uiPct >= 100) return 156; // 0x9C — deep HD, safely below 0xC0 (192) hardware max
+  if (uiPct >= 98) return 132; // 0x84 — rich HD default (matching FunPrint 98%)
+  if (uiPct >= 93) return 108; // 0x6C — medium HD
+  return 93; // 0x5D — light HD
+}
+
 function resolvePrintOptions(partial?: Partial<PrintOptions>): PrintOptions {
   const mode: PrintMode = partial?.mode ?? 'fast';
   const base = mode === 'hd' ? DEFAULT_HD_OPTIONS : DEFAULT_FAST_OPTIONS;
@@ -628,11 +636,7 @@ export class PrinterService {
     this.emit();
 
     try {
-      // 1. Set thermal intensity (0xA2)
-      await transport.writeControl(makeSetIntensityCommand(intensity));
-      await sleep(50);
-
-      // 2. Check status (0xA1) before printing
+      // 1. Check status (0xA1) before printing
       if (!skipSafetyStatusCheck) {
         try {
           const statusNotif = await this.sendAndWait(makeGetStatusCommand(), CMD.GET_STATUS, 3000);
@@ -659,6 +663,12 @@ export class PrinterService {
       if (this.cancelRequested) {
         throw new Error('Друк скасовано користувачем.');
       }
+
+      // 2. Set thermal intensity (0xA2) right before 0xA9 (matching printwire-go order + 100ms settle)
+      const hwIntensity = toHardwareIntensity(intensity, mode);
+      this.pushBleLog(`TX A2 intensity=${hwIntensity} (0x${hwIntensity.toString(16)}) ui=${intensity}%`);
+      await transport.writeControl(makeSetIntensityCommand(hwIntensity));
+      await sleep(100);
 
       // 3. Send Print Request (0xA9) and wait for A9 00 ACK
       this.progress = {
