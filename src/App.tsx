@@ -351,16 +351,16 @@ function AppShell() {
         />
 
         <main className="dino-scroll relative min-h-0 flex-1 overflow-y-auto pb-20 md:pb-0">
-          {activeTab === 'studio' && (
+          <div className={activeTab === 'studio' ? 'block' : 'hidden'}>
             <StudioTab
               incomingPayload={incomingPayload}
               onConsumePayload={handleConsumePayload}
               onPreview={setPreviewRequest}
               onAddToBatch={handleAddToBatch}
             />
-          )}
+          </div>
 
-          {activeTab === 'photo' && (
+          <div className={activeTab === 'photo' ? 'block' : 'hidden'}>
             <PhotoTab
               onPreview={setPreviewRequest}
               onOpenInStudio={handleOpenInStudio}
@@ -368,25 +368,25 @@ function AppShell() {
               onAddMultipleToBatch={handleAddMultipleToBatch}
               onGoToBatch={() => setActiveTab('batch')}
             />
-          )}
+          </div>
 
-          {activeTab === 'todo' && (
+          <div className={activeTab === 'todo' ? 'block' : 'hidden'}>
             <TodoTab
               onPreview={setPreviewRequest}
               onOpenInStudio={handleOpenInStudio}
               onAddToBatch={handleAddToBatch}
             />
-          )}
+          </div>
 
-          {activeTab === 'stickers' && (
+          <div className={activeTab === 'stickers' ? 'block' : 'hidden'}>
             <StickersTab
               onPreview={setPreviewRequest}
               onOpenInStudio={handleOpenInStudio}
               onAddToBatch={handleAddToBatch}
             />
-          )}
+          </div>
 
-          {activeTab === 'batch' && (
+          <div className={activeTab === 'batch' ? 'block' : 'hidden'}>
             <BatchTab
               items={batchItems}
               settings={batchSettings}
@@ -399,7 +399,7 @@ function AppShell() {
               onClearAll={handleClearBatch}
               onPreviewItem={handlePreviewBatchItem}
             />
-          )}
+          </div>
         </main>
       </div>
 

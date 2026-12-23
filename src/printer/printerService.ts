@@ -777,9 +777,10 @@ export class PrinterService {
     const resolved = resolvePrintOptions(options);
     let source: HTMLCanvasElement | HTMLImageElement = canvas;
 
-    // Compensate physical head offset (5 mm left / 4 mm right -> leave 1 mm = 8 dots on right => 5 mm / 5 mm)
+    // Compensate physical head offset (paper exits mirrored along X on MXW01:
+    // adding 1 mm = 8 dots on canvas LEFT adds 1 mm to the 4 mm physical side -> 5 mm / 5 mm)
     if (this.marginCompensation && typeof document !== 'undefined') {
-      const RIGHT_COMP_DOTS = 8; // 1 mm at 8 dots/mm
+      const LEFT_COMP_DOTS = 8; // 1 mm at 8 dots/mm
       const srcW =
         source instanceof HTMLImageElement
           ? source.naturalWidth || source.width || PRINTER_WIDTH
@@ -788,7 +789,7 @@ export class PrinterService {
         source instanceof HTMLImageElement
           ? source.naturalHeight || source.height || 1
           : source.height || 1;
-      const targetW = PRINTER_WIDTH - RIGHT_COMP_DOTS; // 376 dots (47 mm)
+      const targetW = PRINTER_WIDTH - LEFT_COMP_DOTS; // 376 dots (47 mm)
       const targetH = Math.max(1, Math.round(srcH * (targetW / Math.max(1, srcW))));
 
       const compCanvas = document.createElement('canvas');
@@ -800,7 +801,7 @@ export class PrinterService {
         ctx.fillRect(0, 0, PRINTER_WIDTH, targetH);
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(source, 0, 0, srcW, srcH, 0, 0, targetW, targetH);
+        ctx.drawImage(source, 0, 0, srcW, srcH, LEFT_COMP_DOTS, 0, targetW, targetH);
         source = compCanvas;
       }
     }
