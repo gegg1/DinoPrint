@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Camera,
+  Check,
   ChevronDown,
   ChevronUp,
   Crop,
@@ -72,7 +73,9 @@ const PHOTO_PRESETS: PresetDef[] = [
   },
 ];
 
-const ASPECT_OPTIONS: { id: PhotoAdjustments['cropAspect']; label: string }[] = [
+type AspectPresetId = 'original' | '1:1' | '3:4' | '4:3' | 'polaroid';
+
+const ASPECT_OPTIONS: { id: AspectPresetId; label: string }[] = [
   { id: 'original', label: 'Ориг.' },
   { id: '1:1', label: '1:1' },
   { id: '3:4', label: '3:4' },
@@ -84,6 +87,7 @@ const MIN_RECEIPT_HEIGHT = 200; // 25 mm
 const MAX_RECEIPT_HEIGHT = 2400; // 300 mm
 const MIN_ITEM_WIDTH = 56;
 const MAX_ITEM_WIDTH = 760;
+const MIN_CROP_FRAC = 0.14;
 
 const SNAP_ANGLES = [-180, -90, 0, 90, 180] as const;
 const SNAP_THRESHOLD = 5;
@@ -154,12 +158,38 @@ function makeCleanName(filename: string): string {
   return filename.replace(/\.[^.]+$/, '').slice(0, 42) || 'Фото';
 }
 
+interface CropRect {
+  x: number; // 0..1
+  y: number; // 0..1
+  w: number; // 0..1
+  h: number; // 0..1
+}
+
+const FULL_CROP: CropRect = { x: 0, y: 0, w: 1, h: 1 };
+
+function makeCenteredAspectCrop(sourceAspect: number, targetAspect: number): CropRect {
+  if (targetAspect <= 0 || sourceAspect <= 0) return { ...FULL_CROP };
+  if (sourceAspect > targetAspect) {
+    const w = clamp(targetAspect / sourceAspect, MIN_CROP_FRAC, 1);
+    return { x: (1 - w) / 2, y: 0, w, h: 1 };
+  } else {
+    const h = clamp(sourceAspect / targetAspect, MIN_CROP_FRAC, 1);
+    return { x: 0, y: (1 - h) / 2, w: 1, h };
+  }
+}
+
 interface ReceiptPhotoItem {
   id: string;
   name: string;
   sourceUrl: string;
+  sourceAspect: number;
+  /** Uncropped photo with tone/sharpness/invert (used as background during interactive crop) */
+  toneUrl: string;
+  /** Final cropped (+ optional Polaroid) bitmap displayed on receipt */
   processedUrl: string;
-  aspect: number; // width / height
+  aspect: number; // width / height of processedUrl
+  cropRect: CropRect;
+  polaroid: boolean;
   x: number; // center X in receipt dots (0..384)
   y: number; // center Y in receipt dots (0..receiptHeight)
   width: number; // physical width in receipt dots
@@ -171,16 +201,51 @@ interface ReceiptPhotoItem {
   presetId: string;
 }
 
-async function renderProcessedBitmap(
+async function cropSourceToImage(
   sourceUrl: string,
-  adj: PhotoAdjustments
-): Promise<{ dataUrl: string; width: number; height: number; aspect: number }> {
+  cropRect: CropRect
+): Promise<HTMLImageElement> {
   const img = await loadImage(sourceUrl);
-  const frame = adj.cropAspect === 'polaroid' ? 'polaroid' : 'none';
-  // Physical transform (position, size, rotate, flip) is applied live on the receipt,
-  // so the processed bitmap only bakes crop + tone/sharpness/invert/polaroid.
+  const isFull =
+    cropRect.x <= 0.002 &&
+    cropRect.y <= 0.002 &&
+    cropRect.w >= 0.996 &&
+    cropRect.h >= 0.996;
+  if (isFull) return img;
+
+  const natW = img.naturalWidth || img.width;
+  const natH = img.naturalHeight || img.height;
+  const sx = Math.round(cropRect.x * natW);
+  const sy = Math.round(cropRect.y * natH);
+  const sw = Math.max(8, Math.round(cropRect.w * natW));
+  const sh = Math.max(8, Math.round(cropRect.h * natH));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = sw;
+  canvas.height = sh;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return img;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, sw, sh);
+  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+  return loadImage(canvas.toDataURL('image/png'));
+}
+
+async function renderPhotoBitmaps(
+  sourceUrl: string,
+  adj: PhotoAdjustments,
+  cropRect: CropRect,
+  polaroid: boolean
+): Promise<{
+  toneUrl: string;
+  processedUrl: string;
+  width: number;
+  height: number;
+  aspect: number;
+}> {
   const neutralAdj: PhotoAdjustments = {
     ...adj,
+    cropAspect: 'original',
     rotate: 0,
     flipX: false,
     flipY: false,
@@ -188,12 +253,23 @@ async function renderProcessedBitmap(
     offsetX: 0,
     offsetY: 0,
   };
-  const res = await createProcessedPhotoDataUrl(img, neutralAdj, frame);
+
+  const fullImg = await loadImage(sourceUrl);
+  const toneRes = await createProcessedPhotoDataUrl(fullImg, neutralAdj, 'none');
+
+  const croppedImg = await cropSourceToImage(sourceUrl, cropRect);
+  const finalRes = await createProcessedPhotoDataUrl(
+    croppedImg,
+    neutralAdj,
+    polaroid ? 'polaroid' : 'none'
+  );
+
   return {
-    dataUrl: res.dataUrl,
-    width: res.width,
-    height: res.height,
-    aspect: res.width / Math.max(1, res.height),
+    toneUrl: toneRes.dataUrl,
+    processedUrl: finalRes.dataUrl,
+    width: finalRes.width,
+    height: finalRes.height,
+    aspect: finalRes.width / Math.max(1, finalRes.height),
   };
 }
 
@@ -239,6 +315,8 @@ interface PointerPt {
   y: number;
 }
 
+type CropCorner = 'nw' | 'ne' | 'sw' | 'se';
+
 interface ItemGesture {
   kind: 'none' | 'pan' | 'pinch' | 'corner' | 'rotate';
   itemId: string;
@@ -251,6 +329,21 @@ interface ItemGesture {
   startCenterY: number;
   startDist: number;
   startAngle: number;
+}
+
+interface CropDragState {
+  active: boolean;
+  pointerId: number;
+  corner: CropCorner;
+  itemId: string;
+  startClientX: number;
+  startClientY: number;
+  startRect: CropRect;
+  boxWidthPx: number;
+  boxHeightPx: number;
+  rotate: number;
+  flipX: boolean;
+  flipY: boolean;
 }
 
 export function PhotoTab({
@@ -269,7 +362,8 @@ export function PhotoTab({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [receiptHeight, setReceiptHeight] = useState<number>(384);
 
-  const [showCrop, setShowCrop] = useState(false);
+  const [isCropping, setIsCropping] = useState(false);
+  const [draftCrop, setDraftCrop] = useState<CropRect>(FULL_CROP);
   const [showTone, setShowTone] = useState(false);
   const [isSnapped, setIsSnapped] = useState(true);
   const [isBusy, setIsBusy] = useState(false);
@@ -284,6 +378,8 @@ export function PhotoTab({
   photosRef.current = photos;
   const receiptHeightRef = useRef(receiptHeight);
   receiptHeightRef.current = receiptHeight;
+  const draftCropRef = useRef(draftCrop);
+  draftCropRef.current = draftCrop;
 
   const pointersRef = useRef<Map<number, PointerPt>>(new Map());
   const gestureRef = useRef<ItemGesture>({
@@ -298,6 +394,21 @@ export function PhotoTab({
     startCenterY: 0,
     startDist: 1,
     startAngle: 0,
+  });
+
+  const cropDragRef = useRef<CropDragState>({
+    active: false,
+    pointerId: -1,
+    corner: 'se',
+    itemId: '',
+    startClientX: 0,
+    startClientY: 0,
+    startRect: FULL_CROP,
+    boxWidthPx: 200,
+    boxHeightPx: 200,
+    rotate: 0,
+    flipX: false,
+    flipY: false,
   });
 
   const resizeReceiptRef = useRef<{
@@ -328,6 +439,42 @@ export function PhotoTab({
     return CANVAS_WIDTH / rect.width;
   };
 
+  // Fit & dead-center a photo on the receipt (auto-adjusting receipt height cleanly if needed)
+  const applyFitAndCenter = useCallback(
+    (itemId: string, itemAspect: number, forceSingleReceiptFit: boolean) => {
+      const nextW = CANVAS_WIDTH;
+      const nextH = Math.max(48, Math.round(nextW / Math.max(0.1, itemAspect)));
+      const currentPhotos = photosRef.current;
+      const isOnlyPhoto = currentPhotos.length <= 1;
+
+      let targetReceiptH = receiptHeightRef.current;
+      if (isOnlyPhoto || forceSingleReceiptFit) {
+        const clampedH = Math.round(clamp(nextH, MIN_RECEIPT_HEIGHT, MAX_RECEIPT_HEIGHT));
+        targetReceiptH = isOnlyPhoto ? clampedH : Math.max(targetReceiptH, clampedH);
+      } else if (nextH > targetReceiptH) {
+        targetReceiptH = Math.round(clamp(nextH, MIN_RECEIPT_HEIGHT, MAX_RECEIPT_HEIGHT));
+      }
+
+      setReceiptHeight(targetReceiptH);
+      setIsSnapped(true);
+      setPhotos((prev) =>
+        prev.map((p) =>
+          p.id === itemId
+            ? {
+                ...p,
+                x: CANVAS_WIDTH / 2,
+                y: targetReceiptH / 2,
+                width: nextW,
+                height: nextH,
+                rotate: 0,
+              }
+            : p
+        )
+      );
+    },
+    []
+  );
+
   // Add 1 or more photos directly onto the current receipt
   const addFilesToReceipt = useCallback(
     async (files: FileList | File[]) => {
@@ -338,6 +485,7 @@ export function PhotoTab({
       }
 
       setIsBusy(true);
+      setIsCropping(false);
       try {
         const existing = photosRef.current;
         const added: ReceiptPhotoItem[] = [];
@@ -349,20 +497,24 @@ export function PhotoTab({
         for (const file of imageFiles) {
           const raw = await readFileAsResizedDataUrl(file);
           const adj: PhotoAdjustments = { ...DEFAULT_PHOTO_ADJUSTMENTS };
-          const processed = await renderProcessedBitmap(raw.dataUrl, adj);
+          const bitmaps = await renderPhotoBitmaps(raw.dataUrl, adj, FULL_CROP, false);
+          const sourceAspect = raw.width / Math.max(1, raw.height);
 
-          // If first photo on empty receipt -> full width; if adding more -> slightly inset so it's obvious
           const isFirstEver = existing.length === 0 && added.length === 0;
           const itemW = isFirstEver ? CANVAS_WIDTH : Math.round(CANVAS_WIDTH * 0.84);
-          const itemH = Math.max(48, Math.round(itemW / processed.aspect));
+          const itemH = Math.max(48, Math.round(itemW / bitmaps.aspect));
           const centerY = isFirstEver ? itemH / 2 : cursorY + itemH / 2;
 
           added.push({
             id: `p-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
             name: makeCleanName(file.name),
             sourceUrl: raw.dataUrl,
-            processedUrl: processed.dataUrl,
-            aspect: processed.aspect,
+            sourceAspect,
+            toneUrl: bitmaps.toneUrl,
+            processedUrl: bitmaps.processedUrl,
+            aspect: bitmaps.aspect,
+            cropRect: { ...FULL_CROP },
+            polaroid: false,
             x: CANVAS_WIDTH / 2,
             y: centerY,
             width: itemW,
@@ -378,11 +530,12 @@ export function PhotoTab({
         }
 
         const nextPhotos = [...existing, ...added];
-        const neededH = Math.max(
-          MIN_RECEIPT_HEIGHT,
-          Math.min(
-            MAX_RECEIPT_HEIGHT,
-            Math.round(Math.max(...nextPhotos.map((p) => p.y + p.height / 2)) + (nextPhotos.length > 1 ? 20 : 0))
+        const neededH = Math.round(
+          clamp(
+            Math.max(...nextPhotos.map((p) => p.y + p.height / 2)) +
+              (nextPhotos.length > 1 ? 20 : 0),
+            MIN_RECEIPT_HEIGHT,
+            MAX_RECEIPT_HEIGHT
           )
         );
 
@@ -414,13 +567,18 @@ export function PhotoTab({
         const items: Omit<BatchItem, 'id' | 'addedAt'>[] = [];
         for (const file of imageFiles) {
           const raw = await readFileAsResizedDataUrl(file);
-          const processed = await renderProcessedBitmap(raw.dataUrl, DEFAULT_PHOTO_ADJUSTMENTS);
+          const bitmaps = await renderPhotoBitmaps(
+            raw.dataUrl,
+            DEFAULT_PHOTO_ADJUSTMENTS,
+            FULL_CROP,
+            false
+          );
           items.push({
             name: makeCleanName(file.name),
             kind: 'photo',
-            dataUrl: processed.dataUrl,
-            width: processed.width,
-            height: processed.height,
+            dataUrl: bitmaps.processedUrl,
+            width: bitmaps.width,
+            height: bitmaps.height,
             copies: 1,
           });
         }
@@ -442,7 +600,7 @@ export function PhotoTab({
     [onAddMultipleToBatch, onGoToBatch, showFeedback]
   );
 
-  // Re-bake ONLY the selected photo's processed bitmap when tone/crop/invert changes
+  // Re-bake selected photo's bitmaps when tone/sharpness/invert changes
   const updateSelectedAdjustments = useCallback(
     async (patch: Partial<PhotoAdjustments>, nextPresetId?: string) => {
       const target = photosRef.current.find((p) => p.id === selectedId);
@@ -451,7 +609,6 @@ export function PhotoTab({
       const nextAdj: PhotoAdjustments = { ...target.adjustments, ...patch };
       const preset = nextPresetId ?? target.presetId;
 
-      // Optimistically update slider values immediately so sliders never feel laggy
       setPhotos((prev) =>
         prev.map((p) =>
           p.id === target.id ? { ...p, adjustments: nextAdj, presetId: preset } : p
@@ -459,27 +616,129 @@ export function PhotoTab({
       );
 
       try {
-        const processed = await renderProcessedBitmap(target.sourceUrl, nextAdj);
+        const bitmaps = await renderPhotoBitmaps(
+          target.sourceUrl,
+          nextAdj,
+          target.cropRect,
+          target.polaroid
+        );
+        setPhotos((prev) =>
+          prev.map((p) =>
+            p.id === target.id
+              ? {
+                  ...p,
+                  toneUrl: bitmaps.toneUrl,
+                  processedUrl: bitmaps.processedUrl,
+                  aspect: bitmaps.aspect,
+                }
+              : p
+          )
+        );
+      } catch {
+        // ignore transient slider error
+      }
+    },
+    [selectedId]
+  );
+
+  // Commit interactive crop (and optionally toggle Polaroid + auto-fit)
+  const commitCropAndFrame = useCallback(
+    async (
+      itemId: string,
+      nextCrop: CropRect,
+      nextPolaroid: boolean,
+      autoFit: boolean
+    ) => {
+      const target = photosRef.current.find((p) => p.id === itemId);
+      if (!target) return;
+
+      setIsBusy(true);
+      try {
+        const bitmaps = await renderPhotoBitmaps(
+          target.sourceUrl,
+          target.adjustments,
+          nextCrop,
+          nextPolaroid
+        );
+
         setPhotos((prev) =>
           prev.map((p) => {
             if (p.id !== target.id) return p;
-            const aspectChanged = Math.abs(p.aspect - processed.aspect) > 0.005;
-            const nextH = aspectChanged
-              ? Math.max(40, Math.round(p.width / processed.aspect))
-              : p.height;
+            const nextH = Math.max(40, Math.round(p.width / bitmaps.aspect));
             return {
               ...p,
-              processedUrl: processed.dataUrl,
-              aspect: processed.aspect,
+              cropRect: nextCrop,
+              polaroid: nextPolaroid,
+              toneUrl: bitmaps.toneUrl,
+              processedUrl: bitmaps.processedUrl,
+              aspect: bitmaps.aspect,
               height: nextH,
             };
           })
         );
+
+        if (autoFit) {
+          applyFitAndCenter(target.id, bitmaps.aspect, true);
+        }
       } catch {
-        // ignore transient errors during rapid slider drag
+        showFeedback('error', 'Не вдалося застосувати кадрування.');
+      } finally {
+        setIsBusy(false);
       }
     },
-    [selectedId]
+    [applyFitAndCenter, showFeedback]
+  );
+
+  const toggleCropMode = useCallback(async () => {
+    if (!selectedPhoto) return;
+    if (!isCropping) {
+      setDraftCrop({ ...selectedPhoto.cropRect });
+      setIsCropping(true);
+    } else {
+      setIsCropping(false);
+      await commitCropAndFrame(
+        selectedPhoto.id,
+        draftCropRef.current,
+        selectedPhoto.polaroid,
+        selectedPhoto.polaroid
+      );
+    }
+  }, [commitCropAndFrame, isCropping, selectedPhoto]);
+
+  const handleAspectPresetClick = useCallback(
+    async (presetId: AspectPresetId) => {
+      if (!selectedPhoto) return;
+
+      if (presetId === 'polaroid') {
+        const nextPolaroid = !selectedPhoto.polaroid;
+        const activeCrop = isCropping ? draftCropRef.current : selectedPhoto.cropRect;
+        setIsCropping(false);
+        await commitCropAndFrame(selectedPhoto.id, activeCrop, nextPolaroid, nextPolaroid);
+        return;
+      }
+
+      let nextCrop: CropRect;
+      if (presetId === 'original') {
+        nextCrop = { ...FULL_CROP };
+      } else if (presetId === '1:1') {
+        nextCrop = makeCenteredAspectCrop(selectedPhoto.sourceAspect, 1);
+      } else if (presetId === '3:4') {
+        nextCrop = makeCenteredAspectCrop(selectedPhoto.sourceAspect, 3 / 4);
+      } else {
+        nextCrop = makeCenteredAspectCrop(selectedPhoto.sourceAspect, 4 / 3);
+      }
+
+      setDraftCrop(nextCrop);
+      if (!isCropping) {
+        await commitCropAndFrame(
+          selectedPhoto.id,
+          nextCrop,
+          selectedPhoto.polaroid,
+          selectedPhoto.polaroid
+        );
+      }
+    },
+    [commitCropAndFrame, isCropping, selectedPhoto]
   );
 
   const patchSelectedItem = useCallback(
@@ -506,6 +765,7 @@ export function PhotoTab({
 
   const deleteSelectedPhoto = useCallback(() => {
     if (!selectedId) return;
+    setIsCropping(false);
     setPhotos((prev) => {
       const next = prev.filter((p) => p.id !== selectedId);
       setSelectedId(next.length > 0 ? next[next.length - 1].id : null);
@@ -513,30 +773,106 @@ export function PhotoTab({
     });
   }, [selectedId]);
 
-  const fitSelectedToWidth = useCallback(() => {
-    const target = photosRef.current.find((p) => p.id === selectedId);
-    if (!target) return;
-    const nextW = CANVAS_WIDTH;
-    const nextH = Math.max(48, Math.round(nextW / target.aspect));
-    setIsSnapped(true);
-    setPhotos((prev) =>
-      prev.map((p) =>
-        p.id === target.id
-          ? {
-              ...p,
-              x: CANVAS_WIDTH / 2,
-              width: nextW,
-              height: nextH,
-              rotate: 0,
-              flipX: false,
-              flipY: false,
-            }
-          : p
-      )
-    );
-  }, [selectedId]);
+  const handleFitButton = useCallback(async () => {
+    if (!selectedPhoto) return;
+    if (isCropping) {
+      setIsCropping(false);
+      await commitCropAndFrame(
+        selectedPhoto.id,
+        draftCropRef.current,
+        selectedPhoto.polaroid,
+        true
+      );
+      return;
+    }
+    applyFitAndCenter(selectedPhoto.id, selectedPhoto.aspect, true);
+  }, [applyFitAndCenter, commitCropAndFrame, isCropping, selectedPhoto]);
 
-  // --- LIVE 60fps Multi-Touch & Handle Gestures ---
+  // --- LIVE 60fps Interactive Crop Corner Drag ---
+  const startCropCornerDrag = (
+    corner: CropCorner,
+    e: React.PointerEvent<HTMLButtonElement>
+  ) => {
+    e.stopPropagation();
+    if (!selectedPhoto) return;
+    const rect = receiptRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return;
+
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+
+    const pxPerDot = rect.width / CANVAS_WIDTH;
+    const uncroppedH = Math.max(48, Math.round(selectedPhoto.width / selectedPhoto.sourceAspect));
+
+    cropDragRef.current = {
+      active: true,
+      pointerId: e.pointerId,
+      corner,
+      itemId: selectedPhoto.id,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startRect: { ...draftCropRef.current },
+      boxWidthPx: Math.max(30, selectedPhoto.width * pxPerDot),
+      boxHeightPx: Math.max(30, uncroppedH * pxPerDot),
+      rotate: selectedPhoto.rotate,
+      flipX: selectedPhoto.flipX,
+      flipY: selectedPhoto.flipY,
+    };
+  };
+
+  const handleCropCornerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const c = cropDragRef.current;
+    if (!c.active || c.pointerId !== e.pointerId) return;
+
+    const dxScreen = e.clientX - c.startClientX;
+    const dyScreen = e.clientY - c.startClientY;
+
+    // Project pointer delta into photo's local axes (handles rotation + flip)
+    const rad = (-c.rotate * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    let localDx = (dxScreen * cos - dyScreen * sin) / c.boxWidthPx;
+    let localDy = (dxScreen * sin + dyScreen * cos) / c.boxHeightPx;
+    if (c.flipX) localDx = -localDx;
+    if (c.flipY) localDy = -localDy;
+
+    const sr = c.startRect;
+    let left = sr.x;
+    let top = sr.y;
+    let right = sr.x + sr.w;
+    let bottom = sr.y + sr.h;
+
+    if (c.corner === 'nw' || c.corner === 'sw') {
+      left = clamp(sr.x + localDx, 0, right - MIN_CROP_FRAC);
+    }
+    if (c.corner === 'ne' || c.corner === 'se') {
+      right = clamp(sr.x + sr.w + localDx, left + MIN_CROP_FRAC, 1);
+    }
+    if (c.corner === 'nw' || c.corner === 'ne') {
+      top = clamp(sr.y + localDy, 0, bottom - MIN_CROP_FRAC);
+    }
+    if (c.corner === 'sw' || c.corner === 'se') {
+      bottom = clamp(sr.y + sr.h + localDy, top + MIN_CROP_FRAC, 1);
+    }
+
+    setDraftCrop({
+      x: left,
+      y: top,
+      w: right - left,
+      h: bottom - top,
+    });
+  };
+
+  const handleCropCornerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (cropDragRef.current.pointerId === e.pointerId) {
+      cropDragRef.current.active = false;
+    }
+  };
+
+  // --- LIVE 60fps Multi-Touch & Handle Gestures (Normal Transform Mode) ---
   const initPhotoGesture = (itemId: string) => {
     const item = photosRef.current.find((p) => p.id === itemId);
     if (!item) return;
@@ -581,6 +917,18 @@ export function PhotoTab({
     e: React.PointerEvent<HTMLDivElement>
   ) => {
     e.stopPropagation();
+    if (isCropping && itemId === selectedId) {
+      return;
+    }
+    if (isCropping && selectedPhoto) {
+      setIsCropping(false);
+      void commitCropAndFrame(
+        selectedPhoto.id,
+        draftCropRef.current,
+        selectedPhoto.polaroid,
+        selectedPhoto.polaroid
+      );
+    }
     bringToFront(itemId);
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -789,14 +1137,42 @@ export function PhotoTab({
     }
   };
 
+  const handleWorkspaceBackgroundTap = () => {
+    if (isCropping && selectedPhoto) {
+      setIsCropping(false);
+      void commitCropAndFrame(
+        selectedPhoto.id,
+        draftCropRef.current,
+        selectedPhoto.polaroid,
+        selectedPhoto.polaroid
+      );
+      return;
+    }
+    setSelectedId(null);
+  };
+
   // --- Export / Print / Queue / Decor ---
+  const ensureCommittedPhotos = async (): Promise<ReceiptPhotoItem[]> => {
+    if (isCropping && selectedPhoto) {
+      setIsCropping(false);
+      await commitCropAndFrame(
+        selectedPhoto.id,
+        draftCropRef.current,
+        selectedPhoto.polaroid,
+        false
+      );
+    }
+    return photosRef.current;
+  };
+
   const handlePreview = async () => {
     if (photos.length === 0) return;
     setIsBusy(true);
     try {
-      const res = await compositeReceiptToDataUrl(photos, receiptHeight);
+      const current = await ensureCommittedPhotos();
+      const res = await compositeReceiptToDataUrl(current, receiptHeightRef.current);
       onPreview({
-        title: photos.length === 1 ? photos[0].name : `Колаж (${photos.length} фото)`,
+        title: current.length === 1 ? current[0].name : `Колаж (${current.length} фото)`,
         dataUrl: res.dataUrl,
         kind: 'photo',
         suggestedMode: 'fast',
@@ -812,8 +1188,9 @@ export function PhotoTab({
     if (photos.length === 0) return;
     setIsBusy(true);
     try {
-      const res = await compositeReceiptToDataUrl(photos, receiptHeight);
-      const name = photos.length === 1 ? photos[0].name : `Колаж (${photos.length} фото)`;
+      const current = await ensureCommittedPhotos();
+      const res = await compositeReceiptToDataUrl(current, receiptHeightRef.current);
+      const name = current.length === 1 ? current[0].name : `Колаж (${current.length} фото)`;
       const added = onAddToBatch({
         name,
         kind: 'photo',
@@ -838,7 +1215,8 @@ export function PhotoTab({
     if (photos.length === 0) return;
     setIsBusy(true);
     try {
-      const res = await compositeReceiptToDataUrl(photos, receiptHeight);
+      const current = await ensureCommittedPhotos();
+      const res = await compositeReceiptToDataUrl(current, receiptHeightRef.current);
       onOpenInStudio({
         id: `photo-${Date.now()}`,
         source: 'photo',
@@ -1098,7 +1476,7 @@ export function PhotoTab({
                 onClick={() => {
                   setPhotos([]);
                   setSelectedId(null);
-                  setShowCrop(false);
+                  setIsCropping(false);
                 }}
                 className="flex h-8 w-8 items-center justify-center rounded-lg border"
                 style={{
@@ -1115,10 +1493,10 @@ export function PhotoTab({
 
           {/* Live 60fps Physical Receipt Workspace */}
           <div
-            onPointerDown={() => setSelectedId(null)}
+            onPointerDown={handleWorkspaceBackgroundTap}
             className="workspace-grid relative flex min-h-[300px] flex-col items-center px-5 pb-7 pt-4"
           >
-            {/* Floating quick icons for selected photo */}
+            {/* Floating Top Toolbar for Selected Photo: Crop, Mirror H, Mirror V, Invert, Fit & Center, Delete */}
             {selectedPhoto ? (
               <div
                 onPointerDown={(e) => e.stopPropagation()}
@@ -1128,6 +1506,23 @@ export function PhotoTab({
                   borderColor: 'var(--border-strong)',
                 }}
               >
+                <button
+                  type="button"
+                  onClick={() => void toggleCropMode()}
+                  className="flex h-8 items-center justify-center gap-1 rounded-full px-2.5 text-xs font-semibold"
+                  style={{
+                    backgroundColor: isCropping ? 'var(--accent)' : 'transparent',
+                    color: isCropping ? '#FFFFFF' : 'var(--ink)',
+                  }}
+                  title="Кадрувати кутами"
+                  aria-label="Кадрувати"
+                >
+                  {isCropping ? <Check className="h-4 w-4" /> : <Crop className="h-4 w-4" />}
+                  {isCropping && <span>Готово</span>}
+                </button>
+
+                <div className="mx-0.5 h-4 w-px" style={{ backgroundColor: 'var(--border)' }} />
+
                 <button
                   type="button"
                   onClick={() => patchSelectedItem({ flipX: !selectedPhoto.flipX })}
@@ -1172,15 +1567,17 @@ export function PhotoTab({
                 </button>
                 <button
                   type="button"
-                  onClick={fitSelectedToWidth}
+                  onClick={() => void handleFitButton()}
                   className="flex h-8 w-8 items-center justify-center rounded-full"
-                  style={{ color: 'var(--ink-secondary)' }}
-                  title="На всю ширину"
-                  aria-label="На всю ширину"
+                  style={{ color: 'var(--ink)' }}
+                  title="Вписати по центру"
+                  aria-label="Вписати по центру"
                 >
                   <Maximize2 className="h-3.5 w-3.5" />
                 </button>
+
                 <div className="mx-0.5 h-4 w-px" style={{ backgroundColor: 'var(--border)' }} />
+
                 <button
                   type="button"
                   onClick={deleteSelectedPhoto}
@@ -1193,7 +1590,34 @@ export function PhotoTab({
               </div>
             ) : (
               <div className="mb-3 flex h-10 items-center text-[11px]" style={{ color: 'var(--ink-secondary)' }}>
-                Торкніться фото, щоб рухати, крутити або тягнути кути
+                Торкніться фото, щоб рухати, кадрувати або тягнути кути
+              </div>
+            )}
+
+            {/* Quick Crop Ratio / Polaroid Pills (shown when cropping OR always 1 tap away) */}
+            {selectedPhoto && isCropping && (
+              <div
+                onPointerDown={(e) => e.stopPropagation()}
+                className="mb-3 flex flex-wrap items-center justify-center gap-1.5"
+              >
+                {ASPECT_OPTIONS.map((opt) => {
+                  const active = opt.id === 'polaroid' && selectedPhoto.polaroid;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => void handleAspectPresetClick(opt.id)}
+                      className="rounded-lg border px-2.5 py-1 text-[11px] font-semibold"
+                      style={{
+                        backgroundColor: active ? 'var(--ink)' : 'var(--surface)',
+                        borderColor: active ? 'var(--ink)' : 'var(--border-strong)',
+                        color: active ? 'var(--surface)' : 'var(--ink)',
+                      }}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
               </div>
             )}
 
@@ -1211,6 +1635,11 @@ export function PhotoTab({
                 <div className="absolute inset-0 overflow-hidden">
                   {photos.map((item) => {
                     const isSel = item.id === selectedId;
+                    const croppingThis = isSel && isCropping;
+                    const displayH = croppingThis
+                      ? Math.max(48, Math.round(item.width / item.sourceAspect))
+                      : item.height;
+
                     return (
                       <div
                         key={item.id}
@@ -1223,14 +1652,14 @@ export function PhotoTab({
                           left: `${(item.x / CANVAS_WIDTH) * 100}%`,
                           top: `${(item.y / receiptHeight) * 100}%`,
                           width: `${(item.width / CANVAS_WIDTH) * 100}%`,
-                          height: `${(item.height / receiptHeight) * 100}%`,
+                          height: `${(displayH / receiptHeight) * 100}%`,
                           transform: `translate(-50%, -50%) rotate(${item.rotate}deg)`,
                           touchAction: 'none',
-                          cursor: isSel ? 'grab' : 'pointer',
+                          cursor: croppingThis ? 'default' : isSel ? 'grab' : 'pointer',
                         }}
                       >
                         <img
-                          src={item.processedUrl}
+                          src={croppingThis ? item.toneUrl : item.processedUrl}
                           alt={item.name}
                           draggable={false}
                           className="pointer-events-none block h-full w-full object-fill"
@@ -1243,71 +1672,215 @@ export function PhotoTab({
                   })}
                 </div>
 
-                {/* Unclipped selection frame + 4 corner handles + top rotate knob */}
-                {selectedPhoto && (
-                  <div
-                    className="pointer-events-none absolute z-20"
-                    style={{
-                      left: `${(selectedPhoto.x / CANVAS_WIDTH) * 100}%`,
-                      top: `${(selectedPhoto.y / receiptHeight) * 100}%`,
-                      width: `${(selectedPhoto.width / CANVAS_WIDTH) * 100}%`,
-                      height: `${(selectedPhoto.height / receiptHeight) * 100}%`,
-                      transform: `translate(-50%, -50%) rotate(${selectedPhoto.rotate}deg)`,
-                      border: '2px solid var(--accent)',
-                    }}
-                  >
-                    {/* Top Rotate Knob */}
-                    <button
-                      type="button"
-                      onPointerDown={(e) => startRotateKnob(selectedPhoto.id, e)}
-                      onPointerMove={handlePhotoPointerMove}
-                      onPointerUp={handlePhotoPointerUp}
-                      onPointerCancel={handlePhotoPointerUp}
-                      aria-label="Повернути"
-                      className="pointer-events-auto absolute -top-8 left-1/2 flex h-8 w-8 -translate-x-1/2 items-center justify-center"
-                      style={{ touchAction: 'none' }}
-                    >
-                      <span
-                        className="flex h-5 w-5 items-center justify-center rounded-full border-2 shadow"
-                        style={{
-                          backgroundColor: 'var(--surface)',
-                          borderColor: 'var(--accent)',
-                          color: 'var(--accent)',
-                        }}
-                      >
-                        <RotateCw className="h-2.5 w-2.5" />
-                      </span>
-                    </button>
+                {/* Unclipped overlay: EITHER Interactive Crop Box OR Transform Handles */}
+                {selectedPhoto &&
+                  (isCropping ? (
+                    (() => {
+                      const uncroppedH = Math.max(
+                        48,
+                        Math.round(selectedPhoto.width / selectedPhoto.sourceAspect)
+                      );
+                      // Mirror visual crop rect if photo is flipped so corners match user's finger
+                      const visX = selectedPhoto.flipX
+                        ? 1 - draftCrop.x - draftCrop.w
+                        : draftCrop.x;
+                      const visY = selectedPhoto.flipY
+                        ? 1 - draftCrop.y - draftCrop.h
+                        : draftCrop.y;
 
-                    {/* 4 Touch-Friendly Corner Resize Handles */}
-                    {[
-                      '-left-4 -top-4',
-                      '-right-4 -top-4',
-                      '-left-4 -bottom-4',
-                      '-right-4 -bottom-4',
-                    ].map((pos) => (
+                      return (
+                        <div
+                          onPointerDown={(e) => e.stopPropagation()}
+                          className="pointer-events-none absolute z-20"
+                          style={{
+                            left: `${(selectedPhoto.x / CANVAS_WIDTH) * 100}%`,
+                            top: `${(selectedPhoto.y / receiptHeight) * 100}%`,
+                            width: `${(selectedPhoto.width / CANVAS_WIDTH) * 100}%`,
+                            height: `${(uncroppedH / receiptHeight) * 100}%`,
+                            transform: `translate(-50%, -50%) rotate(${selectedPhoto.rotate}deg)`,
+                          }}
+                        >
+                          {/* Darkened outside-crop masks */}
+                          <div
+                            className="absolute left-0 right-0 top-0 bg-black/55"
+                            style={{ height: `${visY * 100}%` }}
+                          />
+                          <div
+                            className="absolute bottom-0 left-0 right-0 bg-black/55"
+                            style={{ height: `${(1 - visY - draftCrop.h) * 100}%` }}
+                          />
+                          <div
+                            className="absolute left-0 bg-black/55"
+                            style={{
+                              top: `${visY * 100}%`,
+                              height: `${draftCrop.h * 100}%`,
+                              width: `${visX * 100}%`,
+                            }}
+                          />
+                          <div
+                            className="absolute right-0 bg-black/55"
+                            style={{
+                              top: `${visY * 100}%`,
+                              height: `${draftCrop.h * 100}%`,
+                              width: `${(1 - visX - draftCrop.w) * 100}%`,
+                            }}
+                          />
+
+                          {/* Active Crop Frame + 4 Draggable Crop Corners */}
+                          <div
+                            className="absolute"
+                            style={{
+                              left: `${visX * 100}%`,
+                              top: `${visY * 100}%`,
+                              width: `${draftCrop.w * 100}%`,
+                              height: `${draftCrop.h * 100}%`,
+                              border: '2px solid #FFFFFF',
+                              boxShadow: '0 0 0 1px var(--accent)',
+                            }}
+                          >
+                            {/* Subtle rule-of-thirds grid */}
+                            <div className="pointer-events-none absolute inset-0 grid grid-cols-3 grid-rows-3 opacity-35">
+                              {Array.from({ length: 9 }).map((_, idx) => (
+                                <div key={idx} className="border border-white/60" />
+                              ))}
+                            </div>
+
+                            {(
+                              [
+                                {
+                                  corner: (selectedPhoto.flipX
+                                    ? selectedPhoto.flipY
+                                      ? 'se'
+                                      : 'ne'
+                                    : selectedPhoto.flipY
+                                    ? 'sw'
+                                    : 'nw') as CropCorner,
+                                  pos: '-left-4 -top-4',
+                                  borderCls: 'border-l-[3px] border-t-[3px]',
+                                },
+                                {
+                                  corner: (selectedPhoto.flipX
+                                    ? selectedPhoto.flipY
+                                      ? 'sw'
+                                      : 'nw'
+                                    : selectedPhoto.flipY
+                                    ? 'se'
+                                    : 'ne') as CropCorner,
+                                  pos: '-right-4 -top-4',
+                                  borderCls: 'border-r-[3px] border-t-[3px]',
+                                },
+                                {
+                                  corner: (selectedPhoto.flipX
+                                    ? selectedPhoto.flipY
+                                      ? 'ne'
+                                      : 'se'
+                                    : selectedPhoto.flipY
+                                    ? 'nw'
+                                    : 'sw') as CropCorner,
+                                  pos: '-left-4 -bottom-4',
+                                  borderCls: 'border-l-[3px] border-b-[3px]',
+                                },
+                                {
+                                  corner: (selectedPhoto.flipX
+                                    ? selectedPhoto.flipY
+                                      ? 'nw'
+                                      : 'sw'
+                                    : selectedPhoto.flipY
+                                    ? 'ne'
+                                    : 'se') as CropCorner,
+                                  pos: '-right-4 -bottom-4',
+                                  borderCls: 'border-r-[3px] border-b-[3px]',
+                                },
+                              ] as const
+                            ).map((h) => (
+                              <button
+                                key={h.pos}
+                                type="button"
+                                onPointerDown={(e) => startCropCornerDrag(h.corner, e)}
+                                onPointerMove={handleCropCornerMove}
+                                onPointerUp={handleCropCornerUp}
+                                onPointerCancel={handleCropCornerUp}
+                                aria-label="Кадрувати кут"
+                                className={`pointer-events-auto absolute ${h.pos} flex h-9 w-9 items-center justify-center`}
+                                style={{ touchAction: 'none' }}
+                              >
+                                <span
+                                  className={`h-4 w-4 ${h.borderCls}`}
+                                  style={{
+                                    borderColor: 'var(--accent)',
+                                    backgroundColor: 'rgba(255,255,255,0.9)',
+                                  }}
+                                />
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })()
+                  ) : (
+                    <div
+                      className="pointer-events-none absolute z-20"
+                      style={{
+                        left: `${(selectedPhoto.x / CANVAS_WIDTH) * 100}%`,
+                        top: `${(selectedPhoto.y / receiptHeight) * 100}%`,
+                        width: `${(selectedPhoto.width / CANVAS_WIDTH) * 100}%`,
+                        height: `${(selectedPhoto.height / receiptHeight) * 100}%`,
+                        transform: `translate(-50%, -50%) rotate(${selectedPhoto.rotate}deg)`,
+                        border: '2px solid var(--accent)',
+                      }}
+                    >
+                      {/* Top Rotate Knob */}
                       <button
-                        key={pos}
                         type="button"
-                        onPointerDown={(e) => startCornerResize(selectedPhoto.id, e)}
+                        onPointerDown={(e) => startRotateKnob(selectedPhoto.id, e)}
                         onPointerMove={handlePhotoPointerMove}
                         onPointerUp={handlePhotoPointerUp}
                         onPointerCancel={handlePhotoPointerUp}
-                        aria-label="Змінити розмір"
-                        className={`pointer-events-auto absolute ${pos} flex h-8 w-8 items-center justify-center`}
+                        aria-label="Повернути"
+                        className="pointer-events-auto absolute -top-8 left-1/2 flex h-8 w-8 -translate-x-1/2 items-center justify-center"
                         style={{ touchAction: 'none' }}
                       >
                         <span
-                          className="h-4 w-4 rounded-full border-2 shadow"
+                          className="flex h-5 w-5 items-center justify-center rounded-full border-2 shadow"
                           style={{
-                            backgroundColor: 'var(--accent)',
-                            borderColor: '#FFFFFF',
+                            backgroundColor: 'var(--surface)',
+                            borderColor: 'var(--accent)',
+                            color: 'var(--accent)',
                           }}
-                        />
+                        >
+                          <RotateCw className="h-2.5 w-2.5" />
+                        </span>
                       </button>
-                    ))}
-                  </div>
-                )}
+
+                      {/* 4 Touch-Friendly Corner Resize Handles */}
+                      {[
+                        '-left-4 -top-4',
+                        '-right-4 -top-4',
+                        '-left-4 -bottom-4',
+                        '-right-4 -bottom-4',
+                      ].map((pos) => (
+                        <button
+                          key={pos}
+                          type="button"
+                          onPointerDown={(e) => startCornerResize(selectedPhoto.id, e)}
+                          onPointerMove={handlePhotoPointerMove}
+                          onPointerUp={handlePhotoPointerUp}
+                          onPointerCancel={handlePhotoPointerUp}
+                          aria-label="Змінити розмір"
+                          className={`pointer-events-auto absolute ${pos} flex h-8 w-8 items-center justify-center`}
+                          style={{ touchAction: 'none' }}
+                        >
+                          <span
+                            className="h-4 w-4 rounded-full border-2 shadow"
+                            style={{
+                              backgroundColor: 'var(--accent)',
+                              borderColor: '#FFFFFF',
+                            }}
+                          />
+                        </button>
+                      ))}
+                    </div>
+                  ))}
               </div>
 
               {/* Draggable Bottom Handle to Resize the Receipt Length Live */}
@@ -1331,8 +1904,8 @@ export function PhotoTab({
               </div>
             </div>
 
-            {/* Bottom Rotation Slider (when photo selected) with 90° snap */}
-            {selectedPhoto && (
+            {/* Bottom Rotation Slider (when photo selected & not cropping) */}
+            {selectedPhoto && !isCropping && (
               <div
                 onPointerDown={(e) => e.stopPropagation()}
                 className="mt-3 flex w-full max-w-[300px] items-center gap-2 rounded-xl border px-3 py-2 text-[11px]"
@@ -1395,7 +1968,7 @@ export function PhotoTab({
             </div>
           )}
 
-          {/* Compact Tool Icons: Crop, Add Photo, Decor */}
+          {/* Compact Tool Icons: Polaroid (1-tap fit), + Photo, Decor */}
           <div
             className="grid grid-cols-3 gap-1.5 border-t px-3 py-2"
             style={{ borderColor: 'var(--border)', backgroundColor: 'var(--bg)' }}
@@ -1403,16 +1976,16 @@ export function PhotoTab({
             <button
               type="button"
               disabled={!selectedPhoto}
-              onClick={() => setShowCrop((v) => !v)}
+              onClick={() => void handleAspectPresetClick('polaroid')}
               className="flex flex-col items-center gap-0.5 rounded-xl border py-2 text-[11px] font-semibold disabled:opacity-40"
               style={{
-                backgroundColor: showCrop ? 'var(--accent-soft)' : 'var(--surface)',
-                borderColor: showCrop ? 'var(--accent)' : 'var(--border)',
-                color: showCrop ? 'var(--accent)' : 'var(--ink)',
+                backgroundColor: selectedPhoto?.polaroid ? 'var(--accent-soft)' : 'var(--surface)',
+                borderColor: selectedPhoto?.polaroid ? 'var(--accent)' : 'var(--border)',
+                color: selectedPhoto?.polaroid ? 'var(--accent)' : 'var(--ink)',
               }}
             >
               <Crop className="h-4 w-4" />
-              <span>Кадрувати</span>
+              <span>Polaroid</span>
             </button>
 
             <button
@@ -1444,33 +2017,6 @@ export function PhotoTab({
               <span>Оформити</span>
             </button>
           </div>
-
-          {/* Crop Aspect Selector */}
-          {showCrop && selectedPhoto && (
-            <div
-              className="flex flex-wrap justify-center gap-1.5 border-t px-3 py-2.5"
-              style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}
-            >
-              {ASPECT_OPTIONS.map((opt) => {
-                const active = selectedPhoto.adjustments.cropAspect === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => void updateSelectedAdjustments({ cropAspect: opt.id })}
-                    className="rounded-lg border px-3 py-1.5 text-xs font-semibold"
-                    style={{
-                      backgroundColor: active ? 'var(--ink)' : 'var(--elevated)',
-                      borderColor: active ? 'var(--ink)' : 'var(--border)',
-                      color: active ? 'var(--surface)' : 'var(--ink)',
-                    }}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
 
           {/* Collapsible Tone & Sharpness */}
           {selectedPhoto && (
