@@ -73,7 +73,7 @@ export const DEFAULT_FAST_OPTIONS: PrintOptions = {
   gamma: 1.0,
   sharpen: 0,
   invert: false,
-  feedTailMm: 6,
+  feedTailMm: 3,
   orientation: 'portrait',
   paperType: 'continuous',
 };
@@ -87,7 +87,7 @@ export const DEFAULT_HD_OPTIONS: PrintOptions = {
   gamma: 1.0,
   sharpen: 0,
   invert: false,
-  feedTailMm: 6,
+  feedTailMm: 3,
   orientation: 'portrait',
   paperType: 'continuous',
 };
