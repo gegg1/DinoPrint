@@ -144,20 +144,20 @@ function toHardwareIntensity(
 ): number {
   // Paranoid thermal head protection (stricter than official FunPrint):
   // - Hard cap <= 100 (0x64)
-  // - Throttling starts early at 42°C (FunPrint starts at 50°C) with 13°C margin below 65°C max
-  // - Extra -5% reduction on very dark images (>45% ink coverage) when head >= 40°C
+  // - Throttling starts at 45°C (FunPrint starts at 50°C), hard stop at 54°C (11°C below 65°C max)
+  // - Extra -5% reduction on very dark images (>45% ink coverage) when head >= 44°C
   let target = Math.max(1, Math.min(100, Math.round(uiPct)));
   if (mode === 'hd') {
-    if (headTempC >= 48) target = Math.min(target, 75);
-    else if (headTempC >= 45) target = Math.min(target, 85);
-    else if (headTempC >= 42) target = Math.min(target, 93);
+    if (headTempC >= 51) target = Math.min(target, 75);
+    else if (headTempC >= 48) target = Math.min(target, 85);
+    else if (headTempC >= 45) target = Math.min(target, 93);
   } else {
-    if (headTempC >= 48) target = Math.min(target, 70);
-    else if (headTempC >= 45) target = Math.min(target, 80);
-    else if (headTempC >= 42) target = Math.min(target, 90);
+    if (headTempC >= 51) target = Math.min(target, 70);
+    else if (headTempC >= 48) target = Math.min(target, 80);
+    else if (headTempC >= 45) target = Math.min(target, 90);
   }
 
-  if (inkRatio > 0.45 && headTempC >= 40) {
+  if (inkRatio > 0.45 && headTempC >= 44) {
     target = Math.max(65, Math.min(target, 93) - 5);
   }
   return target;

@@ -4,7 +4,7 @@ export const DOTS_PER_MM = 8;
 export const MIN_PRINT_LINES = 90;
 export const MAX_SAFE_INTENSITY = 100;
 export const MAX_FIRMWARE_INTENSITY = 0xc0; // 192
-export const MAX_HEAD_TEMP_C = 52; // Paranoid cutoff: 13°C below 65°C JX-2R-01/LTP02 datasheet absolute max
+export const MAX_HEAD_TEMP_C = 54; // Paranoid cutoff: 11°C below 65°C JX-2R-01/LTP02 datasheet absolute max
 export const LOW_BATTERY_WARN_PCT = 20;
 
 export type PrintMode = 'fast' | 'hd';
