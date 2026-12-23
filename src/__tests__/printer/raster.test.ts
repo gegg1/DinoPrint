@@ -3,6 +3,7 @@ import { MIN_PRINT_LINES, PRINTER_WIDTH } from '../../types/printer';
 import {
   BYTES_PER_ROW_1BPP,
   BYTES_PER_ROW_4BPP,
+  applyFunPrintHdPipeline,
   encode1bpp,
   encode4bpp,
   estimatePrintSeconds,
@@ -134,6 +135,33 @@ describe('renderRasterPreview', () => {
     // Mid tone must lie strictly between ink (26) and paper (250)
     expect(img.data[8]).toBeGreaterThan(26);
     expect(img.data[8]).toBeLessThan(250);
+  });
+});
+
+describe('applyFunPrintHdPipeline', () => {
+  it('expands dynamic range of a low-contrast 384px grayscale photo via adaptive gamma + CLAHE + sharpen', () => {
+    const w = PRINTER_WIDTH;
+    const h = 256;
+    const img = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        // Low-contrast 2D pattern squeezed between 90 and 170 (span 80)
+        const wave = Math.sin(x * 0.15) * 0.5 + Math.cos(y * 0.15) * 0.5;
+        img[y * w + x] = Math.round(130 + wave * 40);
+      }
+    }
+
+    const out = applyFunPrintHdPipeline(img, w, h);
+    expect(out.length).toBe(img.length);
+
+    let min = 255;
+    let max = 0;
+    for (let i = 0; i < out.length; i++) {
+      if (out[i] < min) min = out[i];
+      if (out[i] > max) max = out[i];
+    }
+    // CLAHE (clipLimit=2.0, 8x8) + sharpen must expand the original 80-level range
+    expect(max - min).toBeGreaterThan(100);
   });
 });
 

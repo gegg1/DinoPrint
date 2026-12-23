@@ -34,6 +34,188 @@ function clampByte(v: number): number {
 }
 
 /**
+ * Official FunPrint (com.fun.mxw) adaptive gamma lookup from mean luminance
+ * (ProcessPictures.getChecksumsForGamma).
+ */
+function getFunPrintAdaptiveGamma(mean: number): number {
+  if (mean < 130) return 0.9;
+  if (mean < 150) return 0.95;
+  if (mean < 180) return 1.0;
+  if (mean < 190) return 1.05;
+  if (mean < 210) return 1.1;
+  if (mean < 230) return 1.2;
+  if (mean >= 240) return 1.3;
+  return 1.0;
+}
+
+/**
+ * OpenCV-equivalent CLAHE (Contrast Limited Adaptive Histogram Equalization)
+ * with configurable clipLimit and tileGridSize (FunPrint uses 2.0, 8x8).
+ */
+function applyClahe(
+  src: Uint8Array,
+  width: number,
+  height: number,
+  clipLimit: number = 2.0,
+  gridSize: number = 8,
+): Uint8Array {
+  if (width <= 1 || height <= 1) return src.slice();
+
+  const tilesX = Math.max(1, Math.min(gridSize, width));
+  const tilesY = Math.max(1, Math.min(gridSize, height));
+  const luts = new Array<Uint8Array>(tilesX * tilesY);
+  const hist = new Uint32Array(256);
+
+  for (let ty = 0; ty < tilesY; ty++) {
+    const y0 = Math.floor((ty * height) / tilesY);
+    const y1 = Math.floor(((ty + 1) * height) / tilesY);
+    for (let tx = 0; tx < tilesX; tx++) {
+      const x0 = Math.floor((tx * width) / tilesX);
+      const x1 = Math.floor(((tx + 1) * width) / tilesX);
+
+      hist.fill(0);
+      let tilePixels = 0;
+      for (let y = y0; y < y1; y++) {
+        const row = y * width;
+        for (let x = x0; x < x1; x++) {
+          hist[src[row + x]]++;
+          tilePixels++;
+        }
+      }
+
+      if (tilePixels === 0) {
+        const idLut = new Uint8Array(256);
+        for (let i = 0; i < 256; i++) idLut[i] = i;
+        luts[ty * tilesX + tx] = idLut;
+        continue;
+      }
+
+      const limit = Math.max(1, Math.round((clipLimit * tilePixels) / 256));
+      let excess = 0;
+      for (let i = 0; i < 256; i++) {
+        if (hist[i] > limit) {
+          excess += hist[i] - limit;
+          hist[i] = limit;
+        }
+      }
+
+      const addAll = Math.floor(excess / 256);
+      const rem = excess - addAll * 256;
+      if (addAll > 0) {
+        for (let i = 0; i < 256; i++) hist[i] += addAll;
+      }
+      if (rem > 0) {
+        const step = Math.max(1, Math.floor(256 / rem));
+        let distributed = 0;
+        for (let i = 0; i < 256 && distributed < rem; i += step) {
+          hist[i]++;
+          distributed++;
+        }
+      }
+
+      const lut = new Uint8Array(256);
+      let cdf = 0;
+      const scale = 255 / tilePixels;
+      for (let i = 0; i < 256; i++) {
+        cdf += hist[i];
+        lut[i] = Math.min(255, Math.round(cdf * scale));
+      }
+      luts[ty * tilesX + tx] = lut;
+    }
+  }
+
+  const out = new Uint8Array(width * height);
+  for (let y = 0; y < height; y++) {
+    const gy = ((y + 0.5) * tilesY) / height - 0.5;
+    const ty0 = Math.max(0, Math.min(tilesY - 1, Math.floor(gy)));
+    const ty1 = Math.min(tilesY - 1, ty0 + 1);
+    const fy = Math.max(0, Math.min(1, gy - ty0));
+    const iy = 1 - fy;
+    const row = y * width;
+
+    for (let x = 0; x < width; x++) {
+      const gx = ((x + 0.5) * tilesX) / width - 0.5;
+      const tx0 = Math.max(0, Math.min(tilesX - 1, Math.floor(gx)));
+      const tx1 = Math.min(tilesX - 1, tx0 + 1);
+      const fx = Math.max(0, Math.min(1, gx - tx0));
+      const ix = 1 - fx;
+
+      const v = src[row + x];
+      const v00 = luts[ty0 * tilesX + tx0][v];
+      const v10 = luts[ty0 * tilesX + tx1][v];
+      const v01 = luts[ty1 * tilesX + tx0][v];
+      const v11 = luts[ty1 * tilesX + tx1][v];
+
+      const interp = (v00 * ix + v10 * fx) * iy + (v01 * ix + v11 * fx) * fy;
+      out[row + x] = clampByte(interp);
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Exact official FunPrint (com.fun.mxw) HD 4bpp preprocessing pipeline
+ * from OpencvUtilsWXModule.getBitMapHexForV5xGrayPrint + ProcessPictures:
+ * 1. Adaptive gamma based on mean luminance
+ * 2. Contrast scale (alpha = mean >= 200 ? 1.07 : 1.06)
+ * 3. CLAHE local histogram equalization (clipLimit = 2.0, 8x8 tiles)
+ * 4. 3x3 Laplacian sharpen [0,-1,0; -1,5,-1; 0,-1,0]
+ */
+export function applyFunPrintHdPipeline(
+  gray: Uint8Array,
+  width: number,
+  height: number,
+): Uint8Array {
+  const len = gray.length;
+  if (len === 0) return gray.slice();
+
+  let sum = 0;
+  for (let i = 0; i < len; i++) sum += gray[i];
+  const mean = sum / len;
+
+  const adaptiveGamma = getFunPrintAdaptiveGamma(mean);
+  const alpha = mean >= 200 ? 1.07 : 1.06;
+
+  // Step 1 + 2: Adaptive gamma + contrast scale via 256-entry LUT
+  const toneLut = new Uint8Array(256);
+  for (let i = 0; i < 256; i++) {
+    const g = Math.pow(i / 255, adaptiveGamma) * 255;
+    toneLut[i] = clampByte(g * alpha);
+  }
+
+  const toned = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    toned[i] = toneLut[gray[i]];
+  }
+
+  // Step 3: CLAHE (clipLimit = 2.0, 8x8 tile grid)
+  const clahe = applyClahe(toned, width, height, 2.0, 8);
+
+  // Step 4: 3x3 Laplacian sharpen [0,-1,0; -1,5,-1; 0,-1,0]
+  const sharpened = new Uint8Array(len);
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    for (let x = 0; x < width; x++) {
+      const idx = row + x;
+      if (x === 0 || y === 0 || x === width - 1 || y === height - 1) {
+        sharpened[idx] = clahe[idx];
+      } else {
+        const val =
+          clahe[idx] * 5 -
+          clahe[idx - 1] -
+          clahe[idx + 1] -
+          clahe[idx - width] -
+          clahe[idx + width];
+        sharpened[idx] = clampByte(val);
+      }
+    }
+  }
+
+  return sharpened;
+}
+
+/**
  * Scales a canvas/image proportionally to 384px wide on a white background,
  * converts to grayscale, and applies brightness, contrast, thermal gamma,
  * optional 3x3 unsharp-mask sharpen, and optional invert.
@@ -108,8 +290,9 @@ export function preprocessCanvasToGray(
 
   const brightness = options?.brightness ?? 0;
   const contrast = options?.contrast ?? 0;
-  // Thermal-optimized gamma (> 1 darkens midtones so prints are rich and never under-drawn)
-  const gamma = options?.gamma ?? (options?.mode === 'hd' ? 1.18 : 1.22);
+  const isHd = options?.mode === 'hd';
+  // Fast mode uses thermal-optimized gamma (1.22); HD uses FunPrint's adaptive gamma + CLAHE pipeline
+  const gamma = options?.gamma ?? (isHd ? 1.0 : 1.22);
   const sharpen = options?.sharpen ?? 0;
   const invert = options?.invert ?? false;
 
@@ -158,10 +341,19 @@ export function preprocessCanvasToGray(
     processed = sharpened;
   }
 
-  const gray = new Uint8Array(width * height);
+  let gray: Uint8Array = new Uint8Array(width * height);
   for (let i = 0; i < gray.length; i++) {
-    const val = clampByte(processed[i]);
-    gray[i] = invert ? 255 - val : val;
+    gray[i] = clampByte(processed[i]);
+  }
+
+  if (isHd) {
+    gray = applyFunPrintHdPipeline(gray, width, height);
+  }
+
+  if (invert) {
+    for (let i = 0; i < gray.length; i++) {
+      gray[i] = 255 - gray[i];
+    }
   }
 
   return { gray, width, height };
@@ -335,7 +527,9 @@ export function encode4bpp(
     for (let x = 0; x < w; x++) {
       const idx = y * w + x;
       const clampedGray = Math.max(0, Math.min(255, buf[idx]));
-      const level = Math.max(0, Math.min(15, Math.round(((255 - clampedGray) / 255) * 15)));
+      const level = useDither
+        ? Math.max(0, Math.min(15, Math.round(((255 - clampedGray) / 255) * 15)))
+        : 15 - Math.min(15, Math.floor(clampedGray) >> 4);
 
       if (useDither) {
         const quantizedGray = 255 - (level / 15) * 255;

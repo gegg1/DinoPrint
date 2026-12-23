@@ -80,12 +80,12 @@ export const DEFAULT_FAST_OPTIONS: PrintOptions = {
 
 export const DEFAULT_HD_OPTIONS: PrintOptions = {
   mode: 'hd',
-  intensity: 98, // Глибокий (безпечний дефолт для головки; 100% Нетиповий поруч)
+  intensity: 98, // Глибокий (офіційний FunPrint: 98 = 0x62, макс. 100 = 0x64)
   dither: 'floyd',
   brightness: 0,
-  contrast: 12,
-  gamma: 1.18,
-  sharpen: 10,
+  contrast: 0,
+  gamma: 1.0,
+  sharpen: 0,
   invert: false,
   feedTailMm: 6,
   orientation: 'portrait',

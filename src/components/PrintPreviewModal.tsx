@@ -176,7 +176,7 @@ export function PrintPreviewModal({
       const { gray, width, height } = preprocessCanvasToGray(sourceImg, options);
       const encoded =
         options.mode === 'hd'
-          ? encode4bpp(gray, width, height, true, effectiveTailMm)
+          ? encode4bpp(gray, width, height, false, effectiveTailMm)
           : encode1bpp(gray, width, height, options.dither, effectiveTailMm);
       const imageData = renderRasterPreview(
         encoded.data,

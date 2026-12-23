@@ -116,12 +116,9 @@ function createInitialStatus(): PrinterStatus {
   };
 }
 
-function toHardwareIntensity(uiPct: number, mode: PrintMode): number {
-  if (mode !== 'hd') return uiPct;
-  if (uiPct >= 100) return 156; // 0x9C — deep HD, safely below 0xC0 (192) hardware max
-  if (uiPct >= 98) return 132; // 0x84 — rich HD default (matching FunPrint 98%)
-  if (uiPct >= 93) return 108; // 0x6C — medium HD
-  return 93; // 0x5D — light HD
+function toHardwareIntensity(uiPct: number): number {
+  // Exact official FunPrint (com.fun.mxw) 0xA2 intensity byte: never exceeds 100 (0x64)
+  return Math.max(1, Math.min(100, Math.round(uiPct)));
 }
 
 function resolvePrintOptions(partial?: Partial<PrintOptions>): PrintOptions {
@@ -664,8 +661,8 @@ export class PrinterService {
         throw new Error('Друк скасовано користувачем.');
       }
 
-      // 2. Set thermal intensity (0xA2) right before 0xA9 (matching printwire-go order + 100ms settle)
-      const hwIntensity = toHardwareIntensity(intensity, mode);
+      // 2. Set thermal intensity (0xA2) right before 0xA9 (exact official FunPrint <= 100 byte + 100ms settle)
+      const hwIntensity = toHardwareIntensity(intensity);
       this.pushBleLog(`TX A2 intensity=${hwIntensity} (0x${hwIntensity.toString(16)}) ui=${intensity}%`);
       await transport.writeControl(makeSetIntensityCommand(hwIntensity));
       await sleep(100);
@@ -838,7 +835,7 @@ export class PrinterService {
     const tailMm = resolved.paperType === 'labels' ? 0 : resolved.feedTailMm;
 
     if (resolved.mode === 'hd') {
-      const encoded = encode4bpp(gray, width, height, true, tailMm);
+      const encoded = encode4bpp(gray, width, height, false, tailMm);
       await this.printRasterInternal(
         encoded.data,
         encoded.lines,
