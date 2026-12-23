@@ -103,7 +103,6 @@ function isDownloadLandingUrl(): boolean {
   const hash = window.location.hash.toLowerCase();
   const path = window.location.pathname.toLowerCase();
   return (
-    params.get('utm_source') === 'qr' ||
     params.has('download') ||
     hash === '#download' ||
     path.endsWith('/download') ||
@@ -354,7 +353,6 @@ function AppShell() {
             setShowDownloadPage(false);
             try {
               const url = new URL(window.location.href);
-              url.searchParams.delete('utm_source');
               url.searchParams.delete('download');
               url.hash = '';
               window.history.replaceState({}, '', url.pathname + url.search);
