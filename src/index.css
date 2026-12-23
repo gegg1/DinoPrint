@@ -1,0 +1,188 @@
+@import "tailwindcss";
+
+:root,
+[data-theme="light"] {
+  --bg: #F6F5F1;
+  --surface: #FFFFFF;
+  --elevated: #EFECE4;
+  --ink: #141413;
+  --ink-secondary: #6B685E;
+  --border: #E2DFD7;
+  --border-strong: #C9C4B8;
+  --accent: #D9481E;
+  --accent-hover: #BF3C16;
+  --accent-soft: #FDEEE9;
+  --success: #15803D;
+  --success-soft: #E8F5EC;
+  --warning: #B45309;
+  --warning-soft: #FEF3E2;
+  --danger: #DC2626;
+  --danger-soft: #FDEAEA;
+  --paper: #FAF9F5;
+  --paper-shadow: 0 10px 28px rgba(20, 20, 19, 0.08), 0 2px 6px rgba(20, 20, 19, 0.04);
+  --overlay: rgba(20, 20, 19, 0.45);
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  --bg: #111110;
+  --surface: #1A1A18;
+  --elevated: #242421;
+  --ink: #F2F1EC;
+  --ink-secondary: #9A978E;
+  --border: #2D2D29;
+  --border-strong: #42423C;
+  --accent: #F05A2B;
+  --accent-hover: #FF6B3D;
+  --accent-soft: #331B13;
+  --success: #22C55E;
+  --success-soft: #102618;
+  --warning: #F59E0B;
+  --warning-soft: #2B200B;
+  --danger: #EF4444;
+  --danger-soft: #2D1414;
+  --paper: #FAF9F5;
+  --paper-shadow: 0 12px 32px rgba(0, 0, 0, 0.48), 0 2px 8px rgba(0, 0, 0, 0.35);
+  --overlay: rgba(0, 0, 0, 0.65);
+  color-scheme: dark;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: var(--bg);
+    color: var(--ink);
+    font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button,
+  [role="button"] {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+
+  input,
+  textarea,
+  select {
+    font-family: inherit;
+    color: var(--ink);
+  }
+}
+
+.font-mono-num {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Realistic thermal paper serrated top/bottom edges */
+.thermal-paper {
+  position: relative;
+  background: var(--paper);
+  color: #141413;
+  box-shadow: var(--paper-shadow);
+}
+
+.thermal-paper-serrated::before,
+.thermal-paper-serrated::after {
+  content: '';
+  display: block;
+  width: 100%;
+  height: 8px;
+  pointer-events: none;
+}
+
+.thermal-paper-serrated::before {
+  background:
+    linear-gradient(135deg, var(--paper) 50%, transparent 50%) 0 0 / 12px 8px repeat-x,
+    linear-gradient(225deg, var(--paper) 50%, transparent 50%) 0 0 / 12px 8px repeat-x;
+  transform: translateY(-7px);
+  margin-bottom: -8px;
+  opacity: 0.96;
+}
+
+.thermal-paper-serrated::after {
+  background:
+    linear-gradient(45deg, transparent 50%, var(--paper) 50%) 0 0 / 12px 8px repeat-x,
+    linear-gradient(315deg, transparent 50%, var(--paper) 50%) 0 0 / 12px 8px repeat-x;
+  transform: translateY(7px);
+  margin-top: -8px;
+  opacity: 0.96;
+}
+
+/* Subtle range slider styling matching tactile stationery aesthetic */
+input[type='range'].dino-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--border-strong);
+  outline: none;
+}
+
+input[type='range'].dino-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--accent);
+  border: 2px solid var(--surface);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+  cursor: pointer;
+}
+
+input[type='range'].dino-slider::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--accent);
+  border: 2px solid var(--surface);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+  cursor: pointer;
+}
+
+/* Safe area insets for Android/iOS standalone & Capacitor */
+.safe-bottom {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.safe-top {
+  padding-top: env(safe-area-inset-top);
+}
+
+/* Custom sleek scrollbar */
+.dino-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.dino-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.dino-scroll::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+}
+
+.dino-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--ink-secondary);
+}
+
+/* Subtle graph-paper backdrop for canvas editor workspace */
+.workspace-grid {
+  background-color: var(--elevated);
+  background-image:
+    linear-gradient(to right, rgba(128, 124, 112, 0.08) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(128, 124, 112, 0.08) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
