@@ -116,16 +116,49 @@ function createInitialStatus(): PrinterStatus {
   };
 }
 
-function toHardwareIntensity(uiPct: number, headTempC: number = 0, mode: PrintMode = 'fast'): number {
-  // Exact official FunPrint (com.fun.mxw) 0xA2 intensity byte: never exceeds 100 (0x64)
-  // + official FunPrint temperature-based auto-throttling above 50°C to protect the printhead
+function computeRasterInkRatio(raster: Uint8Array, mode: PrintMode): number {
+  if (raster.length === 0) return 0;
+  let sum = 0;
+  if (mode === 'hd') {
+    for (let i = 0; i < raster.length; i++) {
+      const b = raster[i];
+      sum += ((b >> 4) & 0x0f) + (b & 0x0f);
+    }
+    return sum / (raster.length * 2 * 15);
+  }
+  for (let i = 0; i < raster.length; i++) {
+    let b = raster[i];
+    while (b) {
+      b &= b - 1;
+      sum++;
+    }
+  }
+  return sum / (raster.length * 8);
+}
+
+function toHardwareIntensity(
+  uiPct: number,
+  headTempC: number = 0,
+  mode: PrintMode = 'fast',
+  inkRatio: number = 0,
+): number {
+  // Paranoid thermal head protection (stricter than official FunPrint):
+  // - Hard cap <= 100 (0x64)
+  // - Throttling starts early at 42°C (FunPrint starts at 50°C) with 13°C margin below 65°C max
+  // - Extra -5% reduction on very dark images (>45% ink coverage) when head >= 40°C
   let target = Math.max(1, Math.min(100, Math.round(uiPct)));
   if (mode === 'hd') {
-    if (headTempC >= 55) target = Math.min(target, 80);
-    else if (headTempC >= 50) target = Math.min(target, 85);
+    if (headTempC >= 48) target = Math.min(target, 75);
+    else if (headTempC >= 45) target = Math.min(target, 85);
+    else if (headTempC >= 42) target = Math.min(target, 93);
   } else {
-    if (headTempC >= 55) target = Math.min(target, 75);
-    else if (headTempC >= 50) target = Math.min(target, 85);
+    if (headTempC >= 48) target = Math.min(target, 70);
+    else if (headTempC >= 45) target = Math.min(target, 80);
+    else if (headTempC >= 42) target = Math.min(target, 90);
+  }
+
+  if (inkRatio > 0.45 && headTempC >= 40) {
+    target = Math.max(65, Math.min(target, 93) - 5);
   }
   return target;
 }
@@ -672,10 +705,11 @@ export class PrinterService {
         throw new Error('Друк скасовано користувачем.');
       }
 
-      // 2. Set thermal intensity (0xA2) right before 0xA9 (official FunPrint <= 100 + temp throttling)
-      const hwIntensity = toHardwareIntensity(intensity, currentHeadTempC, mode);
+      // 2. Set thermal intensity (0xA2) right before 0xA9 (paranoid <= 100 + temp & ink-density throttling)
+      const inkRatio = computeRasterInkRatio(raster, mode);
+      const hwIntensity = toHardwareIntensity(intensity, currentHeadTempC, mode, inkRatio);
       this.pushBleLog(
-        `TX A2 intensity=${hwIntensity} (0x${hwIntensity.toString(16)}) ui=${intensity}% temp=${currentHeadTempC}C`,
+        `TX A2 intensity=${hwIntensity} (0x${hwIntensity.toString(16)}) ui=${intensity}% temp=${currentHeadTempC}C ink=${Math.round(inkRatio * 100)}%`,
       );
       await transport.writeControl(makeSetIntensityCommand(hwIntensity));
       await sleep(100);
