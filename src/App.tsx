@@ -9,6 +9,7 @@ import { PrintPreviewModal } from './components/PrintPreviewModal';
 import { PrinterConnectSheet } from './components/PrinterConnectSheet';
 import { SettingsModal } from './components/SettingsModal';
 import { TutorialsModal } from './components/TutorialsModal';
+import { DownloadPage } from './components/DownloadPage';
 import { StudioTab } from './components/StudioTab';
 import { PhotoTab } from './components/PhotoTab';
 import { TodoTab } from './components/TodoTab';
@@ -94,8 +95,25 @@ interface ToastState {
   tone: 'info' | 'warning';
 }
 
+function isDownloadLandingUrl(): boolean {
+  if (typeof window === 'undefined' || Capacitor.isNativePlatform()) {
+    return false;
+  }
+  const params = new URLSearchParams(window.location.search);
+  const hash = window.location.hash.toLowerCase();
+  const path = window.location.pathname.toLowerCase();
+  return (
+    params.get('utm_source') === 'qr' ||
+    params.has('download') ||
+    hash === '#download' ||
+    path.endsWith('/download') ||
+    path.endsWith('/download/')
+  );
+}
+
 function AppShell() {
   const [theme, setTheme] = useState<ThemeMode>(loadInitialTheme);
+  const [showDownloadPage, setShowDownloadPage] = useState<boolean>(isDownloadLandingUrl);
   const [defaults, setDefaults] = useState<PrintDefaults>(loadInitialDefaults);
   const [activeTab, setActiveTab] = useState<AppTab>('photo');
   const [incomingPayload, setIncomingPayload] = useState<EditorIncomingPayload | null>(null);
@@ -321,6 +339,37 @@ function AppShell() {
   );
 
   const totalBatchCopies = batchItems.reduce((sum, i) => sum + i.copies, 0);
+
+  if (showDownloadPage) {
+    return (
+      <div
+        className="h-full overflow-y-auto"
+        style={{ backgroundColor: 'var(--bg)', color: 'var(--ink)' }}
+      >
+        <DownloadPage
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+          onOpenTutorials={() => setTutorialsOpen(true)}
+          onOpenWebVersion={() => {
+            setShowDownloadPage(false);
+            try {
+              const url = new URL(window.location.href);
+              url.searchParams.delete('utm_source');
+              url.searchParams.delete('download');
+              url.hash = '';
+              window.history.replaceState({}, '', url.pathname + url.search);
+            } catch {
+              // ignore
+            }
+          }}
+        />
+        <TutorialsModal
+          open={tutorialsOpen}
+          onClose={() => setTutorialsOpen(false)}
+        />
+      </div>
+    );
+  }
 
   return (
     <div
