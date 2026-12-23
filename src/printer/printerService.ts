@@ -311,6 +311,8 @@ export class PrinterService {
 
     if (parsed.cmdId !== CMD.GET_STATUS && parsed.cmdId !== CMD.GET_BATTERY) {
       this.pushBleLog(`RX 0x${parsed.cmdId.toString(16).toUpperCase()}: ${hex}`);
+    } else if (parsed.cmdId === CMD.GET_STATUS && parsed.payload.length > 6 && parsed.payload[6] !== 0) {
+      this.pushBleLog(`RX A1 err: ${hex}`);
     }
 
     this.applyPassiveNotification(parsed);

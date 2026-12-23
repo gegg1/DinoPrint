@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  ArrowLeft,
   Battery,
   BatteryFull,
   BatteryLow,
@@ -17,7 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { usePrinter } from '../printer/usePrinter';
-import { DEFAULT_KNOWN_MAC } from '../types';
+import { DEFAULT_KNOWN_MAC, MAX_HEAD_TEMP_C } from '../types';
 
 export interface PrinterConnectSheetProps {
   open: boolean;
@@ -227,8 +228,8 @@ export function PrinterConnectSheet({ open, onClose }: PrinterConnectSheetProps)
               <span
                 className="font-mono-num flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium"
                 style={{
-                  backgroundColor: status.headTempC > 45 ? 'var(--danger-soft)' : 'var(--surface)',
-                  color: status.headTempC > 45 ? 'var(--danger)' : 'var(--ink)',
+                  backgroundColor: status.headTempC >= MAX_HEAD_TEMP_C ? 'var(--danger-soft)' : 'var(--surface)',
+                  color: status.headTempC >= MAX_HEAD_TEMP_C ? 'var(--danger)' : 'var(--ink)',
                 }}
               >
                 <Thermometer className="h-3.5 w-3.5" />
@@ -320,20 +321,35 @@ export function PrinterConnectSheet({ open, onClose }: PrinterConnectSheetProps)
               </button>
             </>
           ) : (
-            <button
-              type="button"
-              onClick={() => disconnect()}
-              disabled={connectionState === 'printing'}
-              className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border text-sm font-medium transition-colors disabled:opacity-50"
-              style={{
-                backgroundColor: 'var(--surface)',
-                borderColor: 'var(--border-strong)',
-                color: 'var(--ink)',
-              }}
-            >
-              <BluetoothOff className="h-4 w-4" />
-              Відключити принтер
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={onClose}
+                className="flex h-11 w-full items-center justify-center gap-2 rounded-xl text-sm font-semibold transition-colors"
+                style={{
+                  backgroundColor: 'var(--accent)',
+                  color: '#FFFFFF',
+                }}
+              >
+                <ArrowLeft className="h-4 w-4" />
+                Назад
+              </button>
+
+              <button
+                type="button"
+                onClick={() => disconnect()}
+                disabled={connectionState === 'printing'}
+                className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border text-sm font-medium transition-colors disabled:opacity-50"
+                style={{
+                  backgroundColor: 'var(--surface)',
+                  borderColor: 'var(--border-strong)',
+                  color: 'var(--ink)',
+                }}
+              >
+                <BluetoothOff className="h-4 w-4" />
+                Відключити принтер
+              </button>
+            </>
           )}
 
           {/* Demo printer toggle (dev only) */}
