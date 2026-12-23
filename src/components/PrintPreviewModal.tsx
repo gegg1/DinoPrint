@@ -114,6 +114,7 @@ export function PrintPreviewModal({
     status,
     progress,
     lastError,
+    bleLog,
     demoMode,
     setDemoMode,
     connect,
@@ -929,6 +930,24 @@ export function PrintPreviewModal({
               >
                 {activeError}
               </div>
+            )}
+
+            {bleLog.length > 0 && (
+              <details
+                className="rounded-xl border px-3 py-2 text-[11px]"
+                style={{
+                  backgroundColor: 'var(--bg)',
+                  borderColor: 'var(--border)',
+                  color: 'var(--ink-secondary)',
+                }}
+              >
+                <summary className="cursor-pointer select-none font-medium">
+                  BLE-лог ({bleLog.length})
+                </summary>
+                <pre className="font-mono-num mt-1.5 max-h-32 overflow-auto whitespace-pre-wrap break-all text-[10px] leading-relaxed">
+                  {bleLog.join('\n')}
+                </pre>
+              </details>
             )}
           </div>
         </div>

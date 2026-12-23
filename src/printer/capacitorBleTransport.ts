@@ -16,7 +16,7 @@ import {
 import { saveSavedPrinter } from './storage';
 
 const DEFAULT_SAFE_CHUNK_SIZE = 20;
-const MAX_CHUNK_SIZE = 48;
+const MAX_CHUNK_SIZE = 192;
 
 function toDataView(bytes: Uint8Array): DataView {
   const copy = new Uint8Array(bytes.byteLength);

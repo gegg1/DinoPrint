@@ -68,6 +68,7 @@ export interface PrinterSnapshot {
   progress: PrintProgress | null;
   lastError: string | null;
   statusMessage: string | null;
+  bleLog: string[];
   demoMode: boolean;
   platform: PrinterPlatform;
   supportsBluetooth: boolean;
@@ -145,6 +146,7 @@ export class PrinterService {
   private progress: PrintProgress | null = null;
   private lastError: string | null = null;
   private statusMessage: string | null = null;
+  private bleLog: string[] = [];
   private demoMode = false;
 
   private waiters = new Map<number, PendingWaiter[]>();
@@ -176,6 +178,7 @@ export class PrinterService {
       progress: this.progress,
       lastError: this.lastError,
       statusMessage: this.statusMessage,
+      bleLog: this.bleLog,
       demoMode: this.demoMode,
       platform: this.platform,
       supportsBluetooth: this.supportsBluetooth,
@@ -243,9 +246,25 @@ export class PrinterService {
     }
   }
 
+  private pushBleLog(line: string): void {
+    const ts = new Date().toTimeString().slice(0, 8);
+    this.bleLog = [...this.bleLog.slice(-29), `${ts} ${line}`];
+  }
+
   private handleRawNotification(bytes: Uint8Array): void {
+    const hex = Array.from(bytes.slice(0, 16))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join(' ');
     const parsed = parseNotification(bytes);
-    if (!parsed) return;
+    if (!parsed) {
+      this.pushBleLog(`RX raw(${bytes.length}): ${hex}`);
+      this.emit();
+      return;
+    }
+
+    if (parsed.cmdId !== CMD.GET_STATUS && parsed.cmdId !== CMD.GET_BATTERY) {
+      this.pushBleLog(`RX 0x${parsed.cmdId.toString(16).toUpperCase()}: ${hex}`);
+    }
 
     this.applyPassiveNotification(parsed);
 
@@ -588,10 +607,10 @@ export class PrinterService {
         : paperType === 'labels'
           ? MODE_LABEL_1BPP
           : MODE_1BPP;
-    // Keep byte rate <= ~3.2 KB/s on Android BLE writeWithoutResponse so MXW01's RX buffer never overflows:
-    // - 1bpp: 48 B/row @ 15 ms/row (~3.2 KB/s)
-    // - 4bpp HD: 192 B/row = 4 x 48 B chunks @ 15 ms/chunk = ~60 ms/row (~3.2 KB/s)
-    const rowDelayMs = isMock ? 3 : mode === 'hd' ? 6 : 15;
+    // Match sniffed FunPrint / printwire-go pacing:
+    // - 1bpp: 15 ms per 48B row
+    // - 4bpp HD: 35 ms per 192B row (sent in MTU-sized chunks with zero mid-row pause)
+    const rowDelayMs = isMock ? 3 : mode === 'hd' ? 35 : 15;
 
     this.busyPrinting = true;
     this.cancelRequested = false;
@@ -651,13 +670,14 @@ export class PrinterService {
       };
       this.emit();
 
-      const ack = await this.sendAndWait(
-        makePrintRequestCommand(lines, modeByte),
-        CMD.PRINT_REQUEST,
-        5000,
+      const reqPkt = makePrintRequestCommand(lines, modeByte);
+      this.pushBleLog(
+        `TX A9 lines=${lines} mode=0x${modeByte.toString(16)} chunk=${transport.getPreferredChunkSize()} bytes=${raster.length}`,
       );
-      if (ack.status !== 0x00) {
-        throw new Error(`Принтер відхилив команду друку (код 0x${ack.status.toString(16)}).`);
+      const ack = await this.sendAndWait(reqPkt, CMD.PRINT_REQUEST, 5000);
+      const ackCode = ack.payload.length > 0 ? ack.payload[0] : ack.status;
+      if (ack.status !== 0x00 || ackCode !== 0x00) {
+        throw new Error(`Принтер відхилив команду друку (код 0x${ackCode.toString(16)}).`);
       }
 
       // 4. Compute expected CRC-8 over full raster payload
@@ -693,20 +713,14 @@ export class PrinterService {
 
           const rowStart = row * bytesPerRow;
           const rowEnd = Math.min(rowStart + bytesPerRow, raster.length);
-          const chunkSize = Math.max(20, Math.min(48, transport.getPreferredChunkSize()));
+          const chunkSize = Math.max(20, Math.min(bytesPerRow, transport.getPreferredChunkSize()));
 
           for (let offset = rowStart; offset < rowEnd; offset += chunkSize) {
             if (this.cancelRequested || earlyComplete) break;
             const piece = raster.subarray(offset, Math.min(offset + chunkSize, rowEnd));
             await this.writeDataWithRetry(piece);
-            if (!isMock) {
-              if (mode === 'hd') {
-                // Pace every 4bpp chunk proportionally (~15ms per 48B) to match physical head burn rate
-                const chunkDelayMs = Math.max(8, Math.ceil((piece.length / 48) * 15));
-                await sleep(chunkDelayMs);
-              } else if (chunkSize < bytesPerRow && offset + chunkSize < rowEnd) {
-                await sleep(6);
-              }
+            if (!isMock && chunkSize <= 20 && offset + chunkSize < rowEnd) {
+              await sleep(6);
             }
           }
 

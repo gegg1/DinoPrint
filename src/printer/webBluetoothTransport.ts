@@ -13,7 +13,8 @@ import {
 } from './protocol';
 import { saveSavedPrinter } from './storage';
 
-const INITIAL_CHUNK_SIZE = 48;
+const INITIAL_CHUNK_SIZE = 180;
+const MID_FALLBACK_CHUNK_SIZE = 48;
 const SAFE_FALLBACK_CHUNK_SIZE = 20;
 
 function toBufferSource(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
@@ -216,15 +217,16 @@ export class WebBluetoothTransport implements PrinterTransport {
     try {
       await this.writeChar(this.dataChar, data);
     } catch (err) {
-      // Automatic fallback from 48 bytes to 20 bytes if browser/BLE MTU rejects larger packets
-      if (data.byteLength > SAFE_FALLBACK_CHUNK_SIZE && this.chunkSize > SAFE_FALLBACK_CHUNK_SIZE) {
-        this.chunkSize = SAFE_FALLBACK_CHUNK_SIZE;
-        for (let offset = 0; offset < data.byteLength; offset += SAFE_FALLBACK_CHUNK_SIZE) {
-          const piece = data.subarray(
-            offset,
-            Math.min(offset + SAFE_FALLBACK_CHUNK_SIZE, data.byteLength),
-          );
-          await this.writeChar(this.dataChar, piece);
+      // Automatic step-down: 180 -> 48 -> 20 bytes if browser/BLE MTU rejects larger packets
+      const nextChunk =
+        this.chunkSize > MID_FALLBACK_CHUNK_SIZE
+          ? MID_FALLBACK_CHUNK_SIZE
+          : SAFE_FALLBACK_CHUNK_SIZE;
+      if (data.byteLength > nextChunk && this.chunkSize > nextChunk) {
+        this.chunkSize = nextChunk;
+        for (let offset = 0; offset < data.byteLength; offset += nextChunk) {
+          const piece = data.subarray(offset, Math.min(offset + nextChunk, data.byteLength));
+          await this.writeData(piece);
         }
         return;
       }
