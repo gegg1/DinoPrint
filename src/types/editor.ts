@@ -41,11 +41,14 @@ export interface PhotoAdjustments {
   gamma: number; // 0.4..2.2
   sharpen: number; // 0..100
   invert: boolean;
-  rotate: 0 | 90 | 180 | 270;
+  rotate: number; // degrees (-180..180, snaps near multiples of 90)
   flipX: boolean;
   flipY: boolean;
   fit: 'cover' | 'contain';
   cropAspect: 'original' | '1:1' | '3:4' | '4:3' | 'polaroid';
+  scale?: number; // zoom factor (0.5..3.0), default 1
+  offsetX?: number; // pan X in px, default 0
+  offsetY?: number; // pan Y in px, default 0
 }
 
 export const DEFAULT_PHOTO_ADJUSTMENTS: PhotoAdjustments = {
@@ -59,6 +62,9 @@ export const DEFAULT_PHOTO_ADJUSTMENTS: PhotoAdjustments = {
   flipY: false,
   fit: 'cover',
   cropAspect: 'original',
+  scale: 1,
+  offsetX: 0,
+  offsetY: 0,
 };
 
 export interface BasePhoto {

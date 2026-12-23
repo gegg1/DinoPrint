@@ -1,20 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Camera,
+  ChevronDown,
+  ChevronUp,
+  Crop,
   FlipHorizontal2,
   FlipVertical2,
   ImagePlus,
   Images,
   ListPlus,
+  Move,
   PenLine,
   Printer,
   RotateCcw,
-  RotateCw,
   SlidersHorizontal,
-  Sparkles,
   SunMedium,
   Trash2,
   X,
+  ZoomIn,
 } from 'lucide-react';
 import type { PreviewRequest } from '../types/app';
 import type { BatchItem } from '../types/batch';
@@ -44,7 +47,6 @@ export interface PhotoTabProps {
 interface PresetDef {
   id: string;
   label: string;
-  desc: string;
   patch: Partial<PhotoAdjustments>;
 }
 
@@ -52,36 +54,39 @@ const PHOTO_PRESETS: PresetDef[] = [
   {
     id: 'sharp',
     label: 'Чітке фото',
-    desc: 'Баланс',
     patch: { brightness: 0, contrast: 10, gamma: 1.1, sharpen: 15, invert: false },
   },
   {
-    id: 'portrait',
-    label: 'Портрет HD',
-    desc: 'М’які тони',
-    patch: { brightness: 4, contrast: 6, gamma: 1.18, sharpen: 6, invert: false },
-  },
-  {
     id: 'doc',
-    label: 'Документ / Текст',
-    desc: 'Контраст + різкість',
+    label: 'Документ',
     patch: { brightness: 10, contrast: 42, gamma: 0.92, sharpen: 40, invert: false },
   },
   {
     id: 'contrast',
     label: 'Контраст',
-    desc: 'Виразно',
     patch: { brightness: 0, contrast: 32, gamma: 1.05, sharpen: 22, invert: false },
   },
 ];
 
 const ASPECT_OPTIONS: { id: PhotoAdjustments['cropAspect']; label: string }[] = [
-  { id: 'original', label: 'Оригінал' },
+  { id: 'original', label: 'Ориг.' },
   { id: '1:1', label: '1:1' },
   { id: '3:4', label: '3:4' },
   { id: '4:3', label: '4:3' },
   { id: 'polaroid', label: 'Polaroid' },
 ];
+
+const SNAP_ANGLES = [-180, -90, 0, 90, 180] as const;
+const SNAP_THRESHOLD = 6; // degrees
+
+function snapAngle(raw: number): { value: number; snapped: boolean } {
+  for (const target of SNAP_ANGLES) {
+    if (Math.abs(raw - target) <= SNAP_THRESHOLD) {
+      return { value: target, snapped: true };
+    }
+  }
+  return { value: raw, snapped: false };
+}
 
 const MAX_SOURCE_SIDE = 1600;
 
@@ -128,6 +133,8 @@ function makeCleanName(filename: string): string {
   return filename.replace(/\.[^.]+$/, '').slice(0, 42) || 'Фото';
 }
 
+type ToolDrawer = 'none' | 'crop' | 'transform';
+
 export function PhotoTab({
   onPreview,
   onOpenInStudio,
@@ -138,6 +145,7 @@ export function PhotoTab({
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const multiInputRef = useRef<HTMLInputElement | null>(null);
+  const dragStartRef = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
 
   const [sourceUrl, setSourceUrl] = useState<string | null>(null);
   const [sourceName, setSourceName] = useState<string>('Фото');
@@ -146,6 +154,9 @@ export function PhotoTab({
     ...DEFAULT_PHOTO_ADJUSTMENTS,
   });
   const [activePreset, setActivePreset] = useState<string>('sharp');
+  const [openTool, setOpenTool] = useState<ToolDrawer>('none');
+  const [showTone, setShowTone] = useState(false);
+  const [isSnapped, setIsSnapped] = useState(true);
 
   const [previewDataUrl, setPreviewDataUrl] = useState<string | null>(null);
   const [previewHeight, setPreviewHeight] = useState<number>(384);
@@ -165,7 +176,7 @@ export function PhotoTab({
 
   useEffect(() => {
     if (!feedback) return;
-    const t = window.setTimeout(() => setFeedback(null), 4200);
+    const t = window.setTimeout(() => setFeedback(null), 4000);
     return () => window.clearTimeout(t);
   }, [feedback]);
 
@@ -183,6 +194,9 @@ export function PhotoTab({
         setSourceDims({ w: res.width, h: res.height });
         setAdjustments({ ...DEFAULT_PHOTO_ADJUSTMENTS });
         setActivePreset('sharp');
+        setOpenTool('none');
+        setShowTone(false);
+        setIsSnapped(true);
       } catch (err) {
         showFeedback(
           'error',
@@ -266,7 +280,7 @@ export function PhotoTab({
       } finally {
         if (!cancelled) setIsProcessing(false);
       }
-    }, 35);
+    }, 30);
 
     return () => {
       cancelled = true;
@@ -278,7 +292,9 @@ export function PhotoTab({
     key: K,
     value: PhotoAdjustments[K]
   ) => {
-    setActivePreset('custom');
+    if (key === 'brightness' || key === 'contrast' || key === 'gamma' || key === 'sharpen') {
+      setActivePreset('custom');
+    }
     setAdjustments((prev) => ({ ...prev, [key]: value }));
   };
 
@@ -287,19 +303,64 @@ export function PhotoTab({
     setAdjustments((prev) => ({ ...prev, ...preset.patch }));
   };
 
-  const handleRotate = () => {
+  const handleAngleChange = (rawVal: number) => {
+    const snapped = snapAngle(rawVal);
+    setIsSnapped(snapped.snapped);
+    setAdjustments((prev) => ({ ...prev, rotate: snapped.value }));
+  };
+
+  const handleResetTone = () => {
+    setActivePreset('sharp');
     setAdjustments((prev) => ({
       ...prev,
-      rotate: (((prev.rotate + 90) % 360) as 0 | 90 | 180 | 270),
+      brightness: 0,
+      contrast: 10,
+      gamma: 1.1,
+      sharpen: 15,
     }));
   };
 
-  const handleReset = () => {
-    setActivePreset('sharp');
-    setAdjustments({ ...DEFAULT_PHOTO_ADJUSTMENTS });
+  const handleResetTransform = () => {
+    setIsSnapped(true);
+    setAdjustments((prev) => ({
+      ...prev,
+      rotate: 0,
+      flipX: false,
+      flipY: false,
+      invert: false,
+      scale: 1,
+      offsetX: 0,
+      offsetY: 0,
+    }));
   };
 
-  const handleOpenInStudio = () => {
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (openTool !== 'transform') return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragStartRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      ox: adjustments.offsetX ?? 0,
+      oy: adjustments.offsetY ?? 0,
+    };
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragStartRef.current) return;
+    const dx = e.clientX - dragStartRef.current.x;
+    const dy = e.clientY - dragStartRef.current.y;
+    setAdjustments((prev) => ({
+      ...prev,
+      offsetX: Math.round(dragStartRef.current!.ox + dx * 1.25),
+      offsetY: Math.round(dragStartRef.current!.oy + dy * 1.25),
+    }));
+  };
+
+  const handlePointerUp = () => {
+    dragStartRef.current = null;
+  };
+
+  const handleOpenDecor = () => {
     if (!sourceUrl || !sourceDims) return;
     const frame = adjustments.cropAspect === 'polaroid' ? 'polaroid' : 'none';
     onOpenInStudio({
@@ -336,14 +397,16 @@ export function PhotoTab({
     if (!res.allowed) {
       showFeedback('warn', res.reason ?? 'Не вдалося додати в чергу.');
     } else {
-      showFeedback('ok', `«${sourceName}» додано до черги друку.`);
+      showFeedback('ok', `«${sourceName}» додано в чергу.`);
     }
   };
 
   const heightMm = Math.round(previewHeight / DOTS_PER_MM);
+  const isTransformOpen = openTool === 'transform';
+  const isCropOpen = openTool === 'crop';
 
   return (
-    <div className="flex flex-col gap-4 p-3 sm:p-4 lg:p-5">
+    <div className="mx-auto flex w-full max-w-4xl flex-col gap-3 p-3 sm:p-4 lg:p-5">
       {/* Hidden file pickers */}
       <input
         ref={galleryInputRef}
@@ -380,10 +443,10 @@ export function PhotoTab({
         }}
       />
 
-      {/* Inline feedback banner */}
+      {/* Feedback banner */}
       {feedback && (
         <div
-          className="flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-sm font-medium"
+          className="flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs font-medium"
           style={{
             backgroundColor:
               feedback.type === 'ok'
@@ -409,17 +472,17 @@ export function PhotoTab({
           <button
             type="button"
             onClick={() => setFeedback(null)}
-            className="rounded-md p-0.5 opacity-80 hover:opacity-100"
+            className="rounded-md p-0.5 opacity-80"
             aria-label="Закрити"
           >
-            <X className="h-4 w-4" />
+            <X className="h-3.5 w-3.5" />
           </button>
         </div>
       )}
 
       {!sourceUrl ? (
-        /* Empty dropzone state */
-        <div className="flex flex-col gap-3">
+        /* Clean empty state */
+        <div className="flex flex-col gap-3 pt-2">
           <div
             onDragOver={(e) => {
               e.preventDefault();
@@ -432,7 +495,7 @@ export function PhotoTab({
               const f = e.dataTransfer.files?.[0];
               if (f) void loadSingleFile(f);
             }}
-            className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed px-6 py-10 text-center transition-colors"
+            className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed px-6 py-12 text-center transition-colors"
             style={{
               backgroundColor: isDraggingOver ? 'var(--accent-soft)' : 'var(--surface)',
               borderColor: isDraggingOver ? 'var(--accent)' : 'var(--border-strong)',
@@ -448,22 +511,18 @@ export function PhotoTab({
             >
               <ImagePlus className="h-7 w-7" />
             </div>
-            <h2 className="text-lg font-semibold" style={{ color: 'var(--ink)' }}>
-              Оберіть фото для термодруку
+            <h2 className="text-lg font-bold" style={{ color: 'var(--ink)' }}>
+              Оберіть фото
             </h2>
-            <p
-              className="mt-1.5 max-w-sm text-sm"
-              style={{ color: 'var(--ink-secondary)' }}
-            >
-              Автоматичне переведення у 384 px (48 мм) з налаштуванням чіткості,
-              гамми та кадрування під термопапір 48 мм.
+            <p className="mt-1 text-xs" style={{ color: 'var(--ink-secondary)' }}>
+              Автоматично під папір 48 мм
             </p>
 
             <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
               <button
                 type="button"
                 onClick={() => galleryInputRef.current?.click()}
-                className="inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-white transition-colors"
+                className="inline-flex h-11 items-center gap-2 rounded-xl px-5 text-sm font-semibold text-white"
                 style={{ backgroundColor: 'var(--accent)' }}
               >
                 <ImagePlus className="h-4 w-4" />
@@ -472,7 +531,7 @@ export function PhotoTab({
               <button
                 type="button"
                 onClick={() => cameraInputRef.current?.click()}
-                className="inline-flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-semibold transition-colors"
+                className="inline-flex h-11 items-center gap-2 rounded-xl border px-4 text-sm font-semibold"
                 style={{
                   backgroundColor: 'var(--elevated)',
                   borderColor: 'var(--border-strong)',
@@ -489,7 +548,7 @@ export function PhotoTab({
             type="button"
             disabled={isProcessing}
             onClick={() => multiInputRef.current?.click()}
-            className="flex items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-semibold transition-colors"
+            className="flex h-11 items-center justify-center gap-2 rounded-xl border px-4 text-sm font-medium"
             style={{
               backgroundColor: 'var(--surface)',
               borderColor: 'var(--border)',
@@ -497,383 +556,432 @@ export function PhotoTab({
             }}
           >
             <Images className="h-4 w-4" style={{ color: 'var(--accent)' }} />
-            Обрати декілька фото (Черга)
+            Кілька фото в чергу
           </button>
         </div>
       ) : (
-        /* Loaded photo editor workspace */
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
-          {/* Preview Column */}
+        /* Clean, uncluttered mobile-first photo studio */
+        <div
+          className="flex flex-col overflow-hidden rounded-2xl border"
+          style={{
+            backgroundColor: 'var(--surface)',
+            borderColor: 'var(--border)',
+          }}
+        >
+          {/* Compact Top Bar */}
           <div
-            className="flex flex-col rounded-2xl border overflow-hidden"
-            style={{
-              backgroundColor: 'var(--surface)',
-              borderColor: 'var(--border)',
-            }}
+            className="flex items-center justify-between gap-2 border-b px-3 py-2"
+            style={{ borderColor: 'var(--border)' }}
           >
-            {/* Top meta bar */}
-            <div
-              className="flex flex-wrap items-center justify-between gap-2 border-b px-3.5 py-2.5"
-              style={{ borderColor: 'var(--border)' }}
-            >
-              <div className="flex min-w-0 items-center gap-2">
-                <span
-                  className="truncate text-sm font-semibold"
-                  style={{ color: 'var(--ink)' }}
-                >
-                  {sourceName}
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="font-mono-num rounded-md border px-1.5 py-0.5 text-[11px] font-semibold" style={{ backgroundColor: 'var(--elevated)', borderColor: 'var(--border)', color: 'var(--ink-secondary)' }}>
+                48 × {heightMm} мм
+              </span>
+              {isTransformOpen && (
+                <span className="truncate text-[11px] font-medium" style={{ color: 'var(--accent)' }}>
+                  Тягніть фото
                 </span>
-                <span
-                  className="font-mono-num shrink-0 rounded-md border px-1.5 py-0.5 text-xs"
-                  style={{
-                    backgroundColor: 'var(--elevated)',
-                    borderColor: 'var(--border)',
-                    color: 'var(--ink-secondary)',
-                  }}
-                >
-                  48 × {heightMm} мм
-                </span>
-                <span
-                  className="font-mono-num hidden sm:inline shrink-0 text-xs"
-                  style={{ color: 'var(--ink-secondary)' }}
-                >
-                  384×{previewHeight} px
-                </span>
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => galleryInputRef.current?.click()}
-                  className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium"
-                  style={{
-                    backgroundColor: 'var(--elevated)',
-                    borderColor: 'var(--border)',
-                    color: 'var(--ink)',
-                  }}
-                >
-                  <ImagePlus className="h-3.5 w-3.5" />
-                  Інше
-                </button>
-                <button
-                  type="button"
-                  onClick={() => multiInputRef.current?.click()}
-                  className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium"
-                  style={{
-                    backgroundColor: 'var(--elevated)',
-                    borderColor: 'var(--border)',
-                    color: 'var(--ink)',
-                  }}
-                  title="Обрати декілька фото в чергу"
-                >
-                  <Images className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSourceUrl(null);
-                    setPreviewDataUrl(null);
-                  }}
-                  className="inline-flex items-center justify-center rounded-lg border p-1.5"
-                  style={{
-                    backgroundColor: 'var(--elevated)',
-                    borderColor: 'var(--border)',
-                    color: 'var(--danger)',
-                  }}
-                  aria-label="Видалити фото"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              </div>
+              )}
             </div>
 
-            {/* Paper preview backdrop */}
-            <div className="workspace-grid flex min-h-[260px] flex-1 items-start justify-center overflow-auto px-4 py-7">
-              <div className="thermal-paper thermal-paper-serrated w-full max-w-[300px] sm:max-w-[340px]">
-                {previewDataUrl ? (
-                  <img
-                    src={previewDataUrl}
-                    alt="Прев’ю фото"
-                    className="block w-full h-auto select-none"
-                    style={{ opacity: isProcessing ? 0.65 : 1 }}
-                  />
-                ) : (
-                  <div className="flex h-60 items-center justify-center text-sm text-neutral-500">
-                    Обробка…
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Action buttons bar */}
-            <div
-              className="flex flex-col gap-2 border-t p-3 sm:flex-row"
-              style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}
-            >
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                disabled={!sourceUrl || isProcessing}
-                onClick={handleOpenInStudio}
-                className="flex flex-1 items-center justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-sm font-semibold transition-colors"
+                onClick={() => galleryInputRef.current?.click()}
+                className="inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium"
                 style={{
-                  backgroundColor: 'var(--accent-soft)',
-                  borderColor: 'var(--accent)',
-                  color: 'var(--accent)',
+                  backgroundColor: 'var(--elevated)',
+                  borderColor: 'var(--border)',
+                  color: 'var(--ink)',
                 }}
               >
-                <PenLine className="h-4 w-4 shrink-0" />
-                <span className="truncate">Редактор (рамки, стікери, малювати)</span>
+                <ImagePlus className="h-3.5 w-3.5" />
+                Інше
               </button>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  disabled={!previewDataUrl || isProcessing}
-                  onClick={handlePreview}
-                  className="flex flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-semibold text-white transition-colors"
-                  style={{ backgroundColor: 'var(--accent)' }}
-                >
-                  <Printer className="h-4 w-4" />
-                  Прев’ю та друк
-                </button>
-                <button
-                  type="button"
-                  disabled={!previewDataUrl || isProcessing}
-                  onClick={handleAddToBatch}
-                  className="flex items-center justify-center gap-1.5 rounded-xl border px-3.5 py-2.5 text-sm font-semibold transition-colors"
-                  style={{
-                    backgroundColor: 'var(--elevated)',
-                    borderColor: 'var(--border-strong)',
-                    color: 'var(--ink)',
-                  }}
-                >
-                  <ListPlus className="h-4 w-4" />
-                  <span className="whitespace-nowrap">+ В чергу</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setSourceUrl(null);
+                  setPreviewDataUrl(null);
+                }}
+                className="flex h-8 w-8 items-center justify-center rounded-lg border"
+                style={{
+                  backgroundColor: 'var(--elevated)',
+                  borderColor: 'var(--border)',
+                  color: 'var(--danger)',
+                }}
+                aria-label="Видалити фото"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
             </div>
           </div>
 
-          {/* Controls Column */}
-          <div
-            className="flex flex-col gap-4 rounded-2xl border p-4"
-            style={{
-              backgroundColor: 'var(--surface)',
-              borderColor: 'var(--border)',
-            }}
-          >
-            {/* Thermal Presets */}
-            <div>
-              <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--ink-secondary)' }}>
-                <Sparkles className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
-                Швидкі пресети
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                {PHOTO_PRESETS.map((p) => {
-                  const active = activePreset === p.id;
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => applyPreset(p)}
-                      className="flex flex-col items-start rounded-xl border px-3 py-2 text-left transition-colors"
-                      style={{
-                        backgroundColor: active ? 'var(--accent-soft)' : 'var(--elevated)',
-                        borderColor: active ? 'var(--accent)' : 'var(--border)',
-                        color: active ? 'var(--accent)' : 'var(--ink)',
-                      }}
-                    >
-                      <span className="text-sm font-semibold leading-tight">{p.label}</span>
-                      <span
-                        className="mt-0.5 text-[11px]"
-                        style={{ color: active ? 'var(--accent)' : 'var(--ink-secondary)' }}
-                      >
-                        {p.desc}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Crop Aspect */}
-            <div>
-              <div className="mb-2 text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--ink-secondary)' }}>
-                Пропорції / Кадрування
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {ASPECT_OPTIONS.map((opt) => {
-                  const active = adjustments.cropAspect === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => updateAdj('cropAspect', opt.id)}
-                      className="rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors"
-                      style={{
-                        backgroundColor: active ? 'var(--ink)' : 'var(--elevated)',
-                        borderColor: active ? 'var(--ink)' : 'var(--border)',
-                        color: active ? 'var(--surface)' : 'var(--ink)',
-                      }}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Transform buttons */}
-            <div>
-              <div className="mb-2 text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--ink-secondary)' }}>
-                Трансформація
-              </div>
-              <div className="grid grid-cols-4 gap-1.5">
-                <button
-                  type="button"
-                  onClick={handleRotate}
-                  className="flex flex-col items-center gap-1 rounded-lg border py-2 text-[11px] font-medium"
-                  style={{
-                    backgroundColor: 'var(--elevated)',
-                    borderColor: 'var(--border)',
-                    color: 'var(--ink)',
-                  }}
-                >
-                  <RotateCw className="h-4 w-4" />
-                  {adjustments.rotate}°
-                </button>
+          {/* Photo Preview Canvas Area with optional Transform Overlays */}
+          <div className="workspace-grid relative flex min-h-[260px] flex-col items-center justify-center overflow-hidden px-4 py-5">
+            {/* TOP overlay icons when Transform is active: Mirror H, Mirror V, Invert */}
+            {isTransformOpen && (
+              <div
+                className="mb-3 flex items-center gap-1.5 rounded-full border p-1 shadow-sm"
+                style={{
+                  backgroundColor: 'var(--surface)',
+                  borderColor: 'var(--border-strong)',
+                }}
+              >
                 <button
                   type="button"
                   onClick={() => updateAdj('flipX', !adjustments.flipX)}
-                  className="flex flex-col items-center gap-1 rounded-lg border py-2 text-[11px] font-medium"
+                  className="flex h-8 w-8 items-center justify-center rounded-full transition-colors"
                   style={{
-                    backgroundColor: adjustments.flipX ? 'var(--accent-soft)' : 'var(--elevated)',
-                    borderColor: adjustments.flipX ? 'var(--accent)' : 'var(--border)',
+                    backgroundColor: adjustments.flipX ? 'var(--accent-soft)' : 'transparent',
                     color: adjustments.flipX ? 'var(--accent)' : 'var(--ink)',
                   }}
+                  title="Віддзеркалити по горизонталі"
+                  aria-label="Віддзеркалити по горизонталі"
                 >
                   <FlipHorizontal2 className="h-4 w-4" />
-                  Дзерк. ↔
                 </button>
                 <button
                   type="button"
                   onClick={() => updateAdj('flipY', !adjustments.flipY)}
-                  className="flex flex-col items-center gap-1 rounded-lg border py-2 text-[11px] font-medium"
+                  className="flex h-8 w-8 items-center justify-center rounded-full transition-colors"
                   style={{
-                    backgroundColor: adjustments.flipY ? 'var(--accent-soft)' : 'var(--elevated)',
-                    borderColor: adjustments.flipY ? 'var(--accent)' : 'var(--border)',
+                    backgroundColor: adjustments.flipY ? 'var(--accent-soft)' : 'transparent',
                     color: adjustments.flipY ? 'var(--accent)' : 'var(--ink)',
                   }}
+                  title="Віддзеркалити по вертикалі"
+                  aria-label="Віддзеркалити по вертикалі"
                 >
                   <FlipVertical2 className="h-4 w-4" />
-                  Дзерк. ↕
                 </button>
                 <button
                   type="button"
                   onClick={() => updateAdj('invert', !adjustments.invert)}
-                  className="flex flex-col items-center gap-1 rounded-lg border py-2 text-[11px] font-medium"
+                  className="flex h-8 w-8 items-center justify-center rounded-full transition-colors"
                   style={{
-                    backgroundColor: adjustments.invert ? 'var(--ink)' : 'var(--elevated)',
-                    borderColor: adjustments.invert ? 'var(--ink)' : 'var(--border)',
+                    backgroundColor: adjustments.invert ? 'var(--ink)' : 'transparent',
                     color: adjustments.invert ? 'var(--surface)' : 'var(--ink)',
                   }}
+                  title="Інверсія кольорів"
+                  aria-label="Інверсія кольорів"
                 >
                   <SunMedium className="h-4 w-4" />
-                  Інверс.
                 </button>
-              </div>
-            </div>
-
-            {/* Sliders */}
-            <div className="flex flex-col gap-3">
-              <div className="flex items-center justify-between">
-                <span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--ink-secondary)' }}>
-                  <SlidersHorizontal className="h-3.5 w-3.5" />
-                  Тон і чіткість
-                </span>
                 <button
                   type="button"
-                  onClick={handleReset}
+                  onClick={handleResetTransform}
+                  className="flex h-8 w-8 items-center justify-center rounded-full"
+                  style={{ color: 'var(--ink-secondary)' }}
+                  title="Скинути трансформацію"
+                  aria-label="Скинути трансформацію"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
+            {/* Paper strip with tap-to-transform & drag-to-pan */}
+            <div
+              onClick={() => {
+                if (openTool === 'none') setOpenTool('transform');
+              }}
+              onPointerDown={handlePointerDown}
+              onPointerMove={handlePointerMove}
+              onPointerUp={handlePointerUp}
+              onPointerCancel={handlePointerUp}
+              className="thermal-paper thermal-paper-serrated w-full max-w-[290px] sm:max-w-[320px] select-none"
+              style={{
+                touchAction: isTransformOpen ? 'none' : 'auto',
+                cursor: isTransformOpen ? 'grab' : 'pointer',
+              }}
+            >
+              {previewDataUrl ? (
+                <img
+                  src={previewDataUrl}
+                  alt="Прев’ю фото"
+                  draggable={false}
+                  className="block h-auto w-full"
+                  style={{ opacity: isProcessing ? 0.72 : 1 }}
+                />
+              ) : (
+                <div className="flex h-52 items-center justify-center text-xs text-neutral-500">
+                  Обробка…
+                </div>
+              )}
+            </div>
+
+            {/* BOTTOM overlay when Transform is active: Scale + Snap-to-90° Rotation */}
+            {isTransformOpen && (
+              <div
+                className="mt-3 w-full max-w-[320px] space-y-2 rounded-xl border p-2.5 shadow-sm"
+                style={{
+                  backgroundColor: 'var(--surface)',
+                  borderColor: 'var(--border-strong)',
+                }}
+              >
+                {/* Scale */}
+                <div className="flex items-center gap-2 text-[11px]">
+                  <ZoomIn className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--ink-secondary)' }} />
+                  <input
+                    type="range"
+                    min={0.6}
+                    max={2.6}
+                    step={0.05}
+                    value={adjustments.scale ?? 1}
+                    onChange={(e) => updateAdj('scale', Number(e.target.value))}
+                    className="dino-slider flex-1"
+                    aria-label="Масштаб фото"
+                  />
+                  <span className="font-mono-num w-10 text-right font-semibold">
+                    {Math.round((adjustments.scale ?? 1) * 100)}%
+                  </span>
+                </div>
+
+                {/* Rotation with magnetic 90° lock */}
+                <div className="flex items-center gap-2 text-[11px]">
+                  <span className="w-11 shrink-0 font-medium" style={{ color: 'var(--ink-secondary)' }}>
+                    Кут
+                  </span>
+                  <input
+                    type="range"
+                    min={-180}
+                    max={180}
+                    step={1}
+                    value={adjustments.rotate}
+                    onChange={(e) => handleAngleChange(Number(e.target.value))}
+                    className="dino-slider flex-1"
+                    aria-label="Поворот фото"
+                  />
+                  <span
+                    className="font-mono-num w-11 text-right font-bold"
+                    style={{ color: isSnapped ? 'var(--accent)' : 'var(--ink)' }}
+                  >
+                    {adjustments.rotate}°
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Presets Row (clean: NO "Портрет HD") */}
+          <div
+            className="flex items-center gap-1.5 border-t px-3 py-2"
+            style={{ borderColor: 'var(--border)' }}
+          >
+            {PHOTO_PRESETS.map((p) => {
+              const active = activePreset === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => applyPreset(p)}
+                  className="flex-1 rounded-lg border py-1.5 text-xs font-semibold transition-colors"
+                  style={{
+                    backgroundColor: active ? 'var(--ink)' : 'var(--elevated)',
+                    borderColor: active ? 'var(--ink)' : 'var(--border)',
+                    color: active ? 'var(--surface)' : 'var(--ink)',
+                  }}
+                >
+                  {p.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Compact Icon Tool Strip: Crop, Transform, Decor (Frames/Stickers/Draw/Text) */}
+          <div
+            className="grid grid-cols-3 gap-1.5 border-t px-3 py-2"
+            style={{ borderColor: 'var(--border)', backgroundColor: 'var(--bg)' }}
+          >
+            <button
+              type="button"
+              onClick={() => setOpenTool(isCropOpen ? 'none' : 'crop')}
+              className="flex flex-col items-center gap-0.5 rounded-xl border py-2 text-[11px] font-semibold transition-colors"
+              style={{
+                backgroundColor: isCropOpen ? 'var(--accent-soft)' : 'var(--surface)',
+                borderColor: isCropOpen ? 'var(--accent)' : 'var(--border)',
+                color: isCropOpen ? 'var(--accent)' : 'var(--ink)',
+              }}
+            >
+              <Crop className="h-4 w-4" />
+              <span>Кадрувати</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setOpenTool(isTransformOpen ? 'none' : 'transform')}
+              className="flex flex-col items-center gap-0.5 rounded-xl border py-2 text-[11px] font-semibold transition-colors"
+              style={{
+                backgroundColor: isTransformOpen ? 'var(--accent-soft)' : 'var(--surface)',
+                borderColor: isTransformOpen ? 'var(--accent)' : 'var(--border)',
+                color: isTransformOpen ? 'var(--accent)' : 'var(--ink)',
+              }}
+            >
+              <Move className="h-4 w-4" />
+              <span>Трансформ</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleOpenDecor}
+              className="flex flex-col items-center gap-0.5 rounded-xl border py-2 text-[11px] font-semibold transition-colors"
+              style={{
+                backgroundColor: 'var(--surface)',
+                borderColor: 'var(--border)',
+                color: 'var(--ink)',
+              }}
+            >
+              <PenLine className="h-4 w-4" style={{ color: 'var(--accent)' }} />
+              <span>Оформити</span>
+            </button>
+          </div>
+
+          {/* Expanded Crop aspect selector */}
+          {isCropOpen && (
+            <div
+              className="flex flex-wrap justify-center gap-1.5 border-t px-3 py-2.5"
+              style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}
+            >
+              {ASPECT_OPTIONS.map((opt) => {
+                const active = adjustments.cropAspect === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => updateAdj('cropAspect', opt.id)}
+                    className="rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors"
+                    style={{
+                      backgroundColor: active ? 'var(--ink)' : 'var(--elevated)',
+                      borderColor: active ? 'var(--ink)' : 'var(--border)',
+                      color: active ? 'var(--surface)' : 'var(--ink)',
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Collapsible Tone & Sharpness Accordion (closed by default) */}
+          <div className="border-t" style={{ borderColor: 'var(--border)' }}>
+            <button
+              type="button"
+              onClick={() => setShowTone((v) => !v)}
+              className="flex w-full items-center justify-between px-3.5 py-2.5 text-xs font-semibold"
+              style={{ color: 'var(--ink-secondary)' }}
+            >
+              <span className="flex items-center gap-1.5">
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                Тон і чіткість
+              </span>
+              {showTone ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+            </button>
+
+            {showTone && (
+              <div className="space-y-3 border-t px-3.5 pb-3.5 pt-2.5 text-xs" style={{ borderColor: 'var(--border)' }}>
+                <div>
+                  <div className="mb-1 flex justify-between">
+                    <span style={{ color: 'var(--ink-secondary)' }}>Яскравість</span>
+                    <span className="font-mono-num font-semibold">{adjustments.brightness}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-100}
+                    max={100}
+                    value={adjustments.brightness}
+                    onChange={(e) => updateAdj('brightness', Number(e.target.value))}
+                    className="dino-slider w-full"
+                  />
+                </div>
+                <div>
+                  <div className="mb-1 flex justify-between">
+                    <span style={{ color: 'var(--ink-secondary)' }}>Контраст</span>
+                    <span className="font-mono-num font-semibold">{adjustments.contrast}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-100}
+                    max={100}
+                    value={adjustments.contrast}
+                    onChange={(e) => updateAdj('contrast', Number(e.target.value))}
+                    className="dino-slider w-full"
+                  />
+                </div>
+                <div>
+                  <div className="mb-1 flex justify-between">
+                    <span style={{ color: 'var(--ink-secondary)' }}>Гамма</span>
+                    <span className="font-mono-num font-semibold">{adjustments.gamma.toFixed(2)}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.5}
+                    max={2.0}
+                    step={0.05}
+                    value={adjustments.gamma}
+                    onChange={(e) => updateAdj('gamma', Number(e.target.value))}
+                    className="dino-slider w-full"
+                  />
+                </div>
+                <div>
+                  <div className="mb-1 flex justify-between">
+                    <span style={{ color: 'var(--ink-secondary)' }}>Різкість</span>
+                    <span className="font-mono-num font-semibold">{adjustments.sharpen}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={adjustments.sharpen}
+                    onChange={(e) => updateAdj('sharpen', Number(e.target.value))}
+                    className="dino-slider w-full"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={handleResetTone}
                   className="inline-flex items-center gap-1 text-xs font-medium"
                   style={{ color: 'var(--accent)' }}
                 >
                   <RotateCcw className="h-3 w-3" />
-                  Скинути
+                  Скинути тон
                 </button>
               </div>
+            )}
+          </div>
 
-              <label className="flex flex-col gap-1">
-                <div className="flex justify-between text-xs">
-                  <span style={{ color: 'var(--ink)' }}>Яскравість</span>
-                  <span className="font-mono-num" style={{ color: 'var(--ink-secondary)' }}>
-                    {adjustments.brightness > 0 ? `+${adjustments.brightness}` : adjustments.brightness}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={-100}
-                  max={100}
-                  value={adjustments.brightness}
-                  onChange={(e) => updateAdj('brightness', Number(e.target.value))}
-                  className="dino-slider w-full"
-                />
-              </label>
-
-              <label className="flex flex-col gap-1">
-                <div className="flex justify-between text-xs">
-                  <span style={{ color: 'var(--ink)' }}>Контраст</span>
-                  <span className="font-mono-num" style={{ color: 'var(--ink-secondary)' }}>
-                    {adjustments.contrast > 0 ? `+${adjustments.contrast}` : adjustments.contrast}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={-100}
-                  max={100}
-                  value={adjustments.contrast}
-                  onChange={(e) => updateAdj('contrast', Number(e.target.value))}
-                  className="dino-slider w-full"
-                />
-              </label>
-
-              <label className="flex flex-col gap-1">
-                <div className="flex justify-between text-xs">
-                  <span style={{ color: 'var(--ink)' }}>Гамма (світлота)</span>
-                  <span className="font-mono-num" style={{ color: 'var(--ink-secondary)' }}>
-                    {adjustments.gamma.toFixed(2)}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0.4}
-                  max={2.2}
-                  step={0.05}
-                  value={adjustments.gamma}
-                  onChange={(e) => updateAdj('gamma', Number(e.target.value))}
-                  className="dino-slider w-full"
-                />
-              </label>
-
-              <label className="flex flex-col gap-1">
-                <div className="flex justify-between text-xs">
-                  <span style={{ color: 'var(--ink)' }}>Різкість (unsharp)</span>
-                  <span className="font-mono-num" style={{ color: 'var(--ink-secondary)' }}>
-                    {adjustments.sharpen}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  value={adjustments.sharpen}
-                  onChange={(e) => updateAdj('sharpen', Number(e.target.value))}
-                  className="dino-slider w-full"
-                />
-              </label>
-            </div>
+          {/* Primary Action Bar */}
+          <div
+            className="flex gap-2 border-t p-3"
+            style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}
+          >
+            <button
+              type="button"
+              disabled={!previewDataUrl || isProcessing}
+              onClick={handlePreview}
+              className="flex h-11 flex-1 items-center justify-center gap-2 rounded-xl text-sm font-semibold text-white disabled:opacity-50"
+              style={{ backgroundColor: 'var(--accent)' }}
+            >
+              <Printer className="h-4 w-4" />
+              Прев’ю та друк
+            </button>
+            <button
+              type="button"
+              disabled={!previewDataUrl || isProcessing}
+              onClick={handleAddToBatch}
+              className="flex h-11 items-center justify-center gap-1.5 rounded-xl border px-3.5 text-sm font-semibold disabled:opacity-50"
+              style={{
+                backgroundColor: 'var(--elevated)',
+                borderColor: 'var(--border-strong)',
+                color: 'var(--ink)',
+              }}
+            >
+              <ListPlus className="h-4 w-4" />
+              <span>Черга</span>
+            </button>
           </div>
         </div>
       )}
     </div>
   );
 }
-export default PhotoTab;

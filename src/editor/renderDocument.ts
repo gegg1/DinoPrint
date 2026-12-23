@@ -148,12 +148,15 @@ export function getFrameInsets(frame: FrameStyle): {
 function getRotatedDims(
   w: number,
   h: number,
-  rotate: 0 | 90 | 180 | 270
+  rotate: number
 ): { w: number; h: number } {
-  if (rotate === 90 || rotate === 270) {
-    return { w: h, h: w };
-  }
-  return { w, h };
+  const rad = (rotate * Math.PI) / 180;
+  const cos = Math.abs(Math.cos(rad));
+  const sin = Math.abs(Math.sin(rad));
+  return {
+    w: w * cos + h * sin,
+    h: w * sin + h * cos,
+  };
 }
 
 export function computeDocumentHeightForPhoto(
@@ -314,7 +317,7 @@ function makeProcessedPhotoKey(
   frame: FrameStyle
 ): string {
   const srcTag = `${src.length}:${src.slice(0, 32)}:${src.slice(-24)}`;
-  return `${srcTag}|${canvasW}x${canvasH}|${frame}|${adj.brightness}|${adj.contrast}|${adj.gamma}|${adj.sharpen}|${adj.invert}|${adj.rotate}|${adj.flipX}|${adj.flipY}|${adj.fit}|${adj.cropAspect}`;
+  return `${srcTag}|${canvasW}x${canvasH}|${frame}|${adj.brightness}|${adj.contrast}|${adj.gamma}|${adj.sharpen}|${adj.invert}|${adj.rotate}|${adj.flipX}|${adj.flipY}|${adj.fit}|${adj.cropAspect}|${adj.scale ?? 1}|${adj.offsetX ?? 0}|${adj.offsetY ?? 0}`;
 }
 
 function drawBasePhoto(
@@ -349,33 +352,32 @@ function drawBasePhoto(
     pCtx.fillStyle = '#FFFFFF';
     pCtx.fillRect(0, 0, photoCanvas.width, photoCanvas.height);
 
-    // Rotate & flip source onto a temporary canvas first for clean cover/contain math
+    // Rotate, flip, zoom & pan smoothly for both 90°-snapped and free angles
     const natW = img.naturalWidth || img.width;
     const natH = img.naturalHeight || img.height;
     const rotated = getRotatedDims(natW, natH, adj.rotate);
 
-    const scaleX = photoCanvas.width / rotated.w;
-    const scaleY = photoCanvas.height / rotated.h;
-    const scale = adj.fit === 'contain' ? Math.min(scaleX, scaleY) : Math.max(scaleX, scaleY);
+    const scaleX = photoCanvas.width / Math.max(1, rotated.w);
+    const scaleY = photoCanvas.height / Math.max(1, rotated.h);
+    const baseScale = adj.fit === 'contain' ? Math.min(scaleX, scaleY) : Math.max(scaleX, scaleY);
+    const userScale = Math.max(0.4, Math.min(3.5, adj.scale ?? 1));
+    const totalScale = baseScale * userScale;
 
-    const drawW = rotated.w * scale;
-    const drawH = rotated.h * scale;
+    const drawW = natW * totalScale;
+    const drawH = natH * totalScale;
 
     pCtx.save();
-    pCtx.translate(photoCanvas.width / 2, photoCanvas.height / 2);
+    pCtx.translate(
+      photoCanvas.width / 2 + (adj.offsetX ?? 0),
+      photoCanvas.height / 2 + (adj.offsetY ?? 0)
+    );
     if (adj.flipX || adj.flipY) {
       pCtx.scale(adj.flipX ? -1 : 1, adj.flipY ? -1 : 1);
     }
     if (adj.rotate !== 0) {
       pCtx.rotate((adj.rotate * Math.PI) / 180);
     }
-
-    // If rotated 90/270, swap draw dimensions back into the rotated frame
-    if (adj.rotate === 90 || adj.rotate === 270) {
-      pCtx.drawImage(img, -drawH / 2, -drawW / 2, drawH, drawW);
-    } else {
-      pCtx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
-    }
+    pCtx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
     pCtx.restore();
 
     applyAdjustmentsToCanvas(pCtx, photoCanvas.width, photoCanvas.height, adj);

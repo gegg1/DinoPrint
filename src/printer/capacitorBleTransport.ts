@@ -143,19 +143,22 @@ export class CapacitorBleTransport implements PrinterTransport {
       // On iOS or some Android builds requestEnable may throw if already enabled / unavailable
     }
 
-    // Subsequent connects: try direct connect by saved MAC without scanning or location
+    // Always connect directly by known/saved MAC first (no scan or location needed!)
     const saved = options?.savedPrinter;
-    if (!options?.forceScan && saved?.id && saved.platform === 'capacitor') {
+    const targetMac = (saved?.mac || saved?.id || DEFAULT_KNOWN_MAC).trim().toUpperCase();
+    if (!options?.forceScan && targetMac) {
       try {
-        onStep?.(`Швидке підключення до ${saved.mac || saved.id}...`);
-        await this.setupDeviceConnection(saved.id, onStep);
-        const updated: SavedPrinter = {
-          ...saved,
-          mac: saved.mac || saved.id,
+        onStep?.(`Пряме підключення до ${targetMac}...`);
+        await this.setupDeviceConnection(targetMac, onStep);
+        const directPrinter: SavedPrinter = {
+          id: targetMac,
+          mac: targetMac,
+          name: saved?.name || 'Принтер',
           platform: 'capacitor',
+          pairedAt: saved?.pairedAt || Date.now(),
         };
-        await saveSavedPrinter(updated);
-        return updated;
+        await saveSavedPrinter(directPrinter);
+        return directPrinter;
       } catch {
         // Direct connect failed — fall through to scan flow
         this.connected = false;

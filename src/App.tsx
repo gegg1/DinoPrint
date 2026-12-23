@@ -97,7 +97,7 @@ interface ToastState {
 function AppShell() {
   const [theme, setTheme] = useState<ThemeMode>(loadInitialTheme);
   const [defaults, setDefaults] = useState<PrintDefaults>(loadInitialDefaults);
-  const [activeTab, setActiveTab] = useState<AppTab>('studio');
+  const [activeTab, setActiveTab] = useState<AppTab>('photo');
   const [incomingPayload, setIncomingPayload] = useState<EditorIncomingPayload | null>(null);
   const [previewRequest, setPreviewRequest] = useState<PreviewRequest | null>(null);
   const [connectOpen, setConnectOpen] = useState(false);

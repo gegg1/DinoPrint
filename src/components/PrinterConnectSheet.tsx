@@ -275,14 +275,14 @@ export function PrinterConnectSheet({ open, onClose }: PrinterConnectSheetProps)
           <div>
             {platform === 'capacitor' ? (
               <p>
-                Додаток автоматично попросить увімкнути <strong>Bluetooth</strong>. Під час першого
-                пошуку Android може вимагати ввімкнену <strong>геолокацію</strong>; після збереження
-                MAC підключення працюватиме напряму.
+                У Android APK додаток автоматично вмикає <strong>Bluetooth</strong> і підключається
+                напряму за MAC <strong>{savedPrinter?.mac || DEFAULT_KNOWN_MAC}</strong> — без
+                авто-пошуку та без геолокації.
               </p>
             ) : supportsBluetooth ? (
               <p>
-                Увімкніть принтер та Bluetooth на пристрої. У вікні браузера оберіть пристрій
-                з назвою <strong>MXW01</strong>.
+                Браузер сам не вміє вмикати Bluetooth/геолокацію — увімкніть їх вручну, потім
+                оберіть <strong>MXW01</strong> у вікні вибору. (В APK конект йде напряму за MAC.)
               </p>
             ) : (
               <p>

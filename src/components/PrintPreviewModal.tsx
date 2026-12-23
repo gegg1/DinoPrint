@@ -40,7 +40,6 @@ import {
   LOW_BATTERY_WARN_PCT,
   MAX_HEAD_TEMP_C,
   PRINTER_WIDTH,
-  type DitherMethod,
   type PaperType,
   type PreviewRequest,
   type PrintMode,
@@ -57,14 +56,6 @@ export interface PrintPreviewModalProps {
   paperType: PaperType;
   onOpenConnect: () => void;
 }
-
-const DITHER_METHODS: { id: DitherMethod; label: string }[] = [
-  { id: 'floyd', label: 'Floyd (FunPrint)' },
-  { id: 'bayer', label: 'Bayer 8×8' },
-  { id: 'halftone', label: 'Точки' },
-  { id: 'atkinson', label: 'Atkinson' },
-  { id: 'threshold', label: 'Поріг' },
-];
 
 const ORIENTATIONS: { id: PrintOrientation; label: string; Icon: typeof Smartphone }[] = [
   { id: 'portrait', label: 'Звичайно', Icon: Smartphone },
@@ -482,7 +473,7 @@ export function PrintPreviewModal({
                   ref={previewCanvasRef}
                   width={PRINTER_WIDTH}
                   className="block h-auto w-full"
-                  style={{ imageRendering: options.mode === 'fast' ? 'pixelated' : 'auto' }}
+                  style={{ imageRendering: 'auto' }}
                 />
               ) : (
                 <div className="flex h-48 items-center justify-center text-xs text-neutral-500">
@@ -681,36 +672,6 @@ export function PrintPreviewModal({
                 <p className="text-[10px] leading-snug" style={{ color: 'var(--warning)' }}>
                   Максимальний нагрів (100%) — не друкуйте багато фото підряд, щоб берегти головку.
                 </p>
-              )}
-
-              {/* Dither method pills for High Speed */}
-              {options.mode === 'fast' && (
-                <div className="pt-0.5">
-                  <p className="mb-1.5 text-[11px] font-medium" style={{ color: 'var(--ink-secondary)' }}>
-                    Алгоритм растру
-                  </p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {DITHER_METHODS.map((d) => {
-                      const active = options.dither === d.id;
-                      return (
-                        <button
-                          key={d.id}
-                          type="button"
-                          onClick={() => setOptions((o) => ({ ...o, dither: d.id }))}
-                          disabled={isPrinting}
-                          className="rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors"
-                          style={{
-                            backgroundColor: active ? 'var(--accent-soft)' : 'var(--surface)',
-                            borderColor: active ? 'var(--accent)' : 'var(--border)',
-                            color: active ? 'var(--accent)' : 'var(--ink)',
-                          }}
-                        >
-                          {d.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
               )}
             </div>
 
