@@ -85,7 +85,7 @@ export function Header({
           <div className="min-w-0 leading-tight">
             <div className="flex items-center gap-1.5">
               <span
-                className="truncate text-[13px] font-bold tracking-tight sm:text-[15px]"
+                className="truncate text-[14.5px] font-bold tracking-tight sm:text-[15.5px]"
                 style={{ color: 'var(--ink)' }}
               >
                 DinoPrint
