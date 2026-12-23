@@ -180,9 +180,9 @@ export function PrintPreviewModal({
               gray,
               width,
               height,
-              false,
+              options.qualityPreset === 'hd_dither',
               effectiveTailMm,
-              options.qualityPreset === 'normal_v2'
+              options.qualityPreset === 'normal_v2' || options.qualityPreset === 'hd_dither'
             )
           : encode1bpp(gray, width, height, options.dither, effectiveTailMm);
       const imageData = renderRasterPreview(
@@ -233,31 +233,20 @@ export function PrintPreviewModal({
   const showNoPaperBanner =
     (isConnected || isPrinting) && status !== null && !status.paperLoaded;
 
-  const selectModeCard = (card: 'fast' | 'normal' | 'normal_v2' | 'hd') => {
+  const selectModeCard = (card: 'normal' | 'fast' | 'normal_v2' | 'hd_dither' | 'hd') => {
     setCopiesWarning(null);
-    const nextMode: PrintMode = card === 'hd' || card === 'normal_v2' ? 'hd' : 'fast';
+    const nextMode: PrintMode =
+      card === 'hd' || card === 'normal_v2' || card === 'hd_dither' ? 'hd' : 'fast';
     if (nextMode === 'hd' && copies > HD_MAX_COPIES) {
       setCopies(HD_MAX_COPIES);
       setCopiesWarning(`У режимі HD обмежено до ${HD_MAX_COPIES} копій підряд, щоб не перегріти головку.`);
     }
     setOptions((prev) => {
-      if (card === 'hd') {
+      if (card === 'hd' || card === 'normal_v2' || card === 'hd_dither') {
         return {
           ...prev,
           mode: 'hd',
-          qualityPreset: 'standard',
-          dither: 'sierra',
-          intensity: defaultHdIntensity,
-          gamma: DEFAULT_HD_OPTIONS.gamma,
-          contrast: DEFAULT_HD_OPTIONS.contrast,
-          sharpen: DEFAULT_HD_OPTIONS.sharpen,
-        };
-      }
-      if (card === 'normal_v2') {
-        return {
-          ...prev,
-          mode: 'hd',
-          qualityPreset: 'normal_v2',
+          qualityPreset: card === 'hd' ? 'standard' : card,
           dither: 'sierra',
           intensity: defaultHdIntensity,
           gamma: DEFAULT_HD_OPTIONS.gamma,
@@ -290,14 +279,16 @@ export function PrintPreviewModal({
     });
   };
 
-  const activeModeCard: 'fast' | 'normal' | 'normal_v2' | 'hd' =
+  const activeModeCard: 'normal' | 'fast' | 'normal_v2' | 'hd_dither' | 'hd' =
     options.qualityPreset === 'normal'
       ? 'normal'
       : options.qualityPreset === 'normal_v2'
         ? 'normal_v2'
-        : options.mode === 'hd'
-          ? 'hd'
-          : 'fast';
+        : options.qualityPreset === 'hd_dither'
+          ? 'hd_dither'
+          : options.mode === 'hd'
+            ? 'hd'
+            : 'fast';
 
   const adjustCopies = (delta: number) => {
     const next = copies + delta;
@@ -484,9 +475,11 @@ export function PrintPreviewModal({
                   ? 'Normal 1bpp'
                   : activeModeCard === 'normal_v2'
                     ? 'Normal v2'
-                    : options.mode === 'hd'
-                      ? 'HD 4bpp'
-                      : 'High Speed'}
+                    : activeModeCard === 'hd_dither'
+                      ? 'HD+ 4bpp'
+                      : options.mode === 'hd'
+                        ? 'HD 4bpp'
+                        : 'High Speed'}
               </span>
               <span
                 className="rounded-full border px-2.5 py-0.5 text-[11px] font-medium"
@@ -655,16 +648,17 @@ export function PrintPreviewModal({
               </div>
             )}
 
-            {/* Mode switcher (High Speed / Normal / Normal v2 / HD) */}
+            {/* Mode switcher (Normal default / High Speed / Normal v2 / HD+ / HD) */}
             <div className="grid grid-cols-2 gap-1.5">
               {(
                 [
-                  { id: 'fast', title: 'High Speed', sub: 'Швидкий · відтінки' },
                   { id: 'normal', title: 'Normal', sub: 'Дрібне зерно · 1bpp' },
+                  { id: 'fast', title: 'High Speed', sub: 'Швидкий · відтінки' },
                   { id: 'normal_v2', title: 'Normal v2', sub: 'Насичений · 4bpp' },
+                  { id: 'hd_dither', title: 'HD+', sub: '4bpp + мікро-зерно' },
                   { id: 'hd', title: 'HD (4bpp)', sub: '16 відтінків · до 5 фото' },
                 ] as const
-              ).map((m) => {
+              ).map((m, idx) => {
                 const active = activeModeCard === m.id;
                 return (
                   <button
@@ -672,7 +666,9 @@ export function PrintPreviewModal({
                     type="button"
                     onClick={() => selectModeCard(m.id)}
                     disabled={isPrinting}
-                    className="rounded-xl border px-2.5 py-2 text-left transition-colors disabled:opacity-60"
+                    className={`rounded-xl border px-2.5 py-2 text-left transition-colors disabled:opacity-60 ${
+                      idx === 4 ? 'col-span-2' : ''
+                    }`}
                     style={{
                       backgroundColor: active ? 'var(--accent-soft)' : 'var(--elevated)',
                       borderColor: active ? 'var(--accent)' : 'var(--border)',

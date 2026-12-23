@@ -8,7 +8,7 @@ export const MAX_HEAD_TEMP_C = 54; // Paranoid cutoff: 11°C below 65°C JX-2R-0
 export const LOW_BATTERY_WARN_PCT = 20;
 
 export type PrintMode = 'fast' | 'hd';
-export type QualityPreset = 'standard' | 'normal' | 'normal_v2';
+export type QualityPreset = 'standard' | 'normal' | 'normal_v2' | 'hd_dither';
 export type PaperType = 'continuous' | 'labels';
 export type PrintOrientation = 'portrait' | 'landscape' | 'portrait_180';
 export type DitherMethod = 'sierra' | 'bayer' | 'halftone' | 'floyd' | 'atkinson' | 'threshold';
@@ -68,8 +68,9 @@ export interface PrintOptions {
 
 export const DEFAULT_FAST_OPTIONS: PrintOptions = {
   mode: 'fast',
-  intensity: 93, // Середній (0x5D, офіційний FunPrint High Speed)
-  dither: 'sierra', // Офіційний FunPrint High Speed: CLAHE + адаптивна гамма + sharpen + Sierra-3
+  qualityPreset: 'normal',
+  intensity: 93, // Середній (0x5D)
+  dither: 'floyd', // Normal: CLAHE + sharpen + серпантинний Floyd-Steinberg
   brightness: 0,
   contrast: 0,
   gamma: 1.0,

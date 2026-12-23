@@ -290,13 +290,20 @@ export function preprocessCanvasToGray(
 
   const brightness = options?.brightness ?? 0;
   const preset = options?.qualityPreset ?? 'standard';
-  const contrast = (options?.contrast ?? 0) + (preset === 'normal' ? 8 : preset === 'normal_v2' ? 10 : 0);
+  const contrast =
+    (options?.contrast ?? 0) +
+    (preset === 'normal' ? 8 : preset === 'normal_v2' ? 10 : preset === 'hd_dither' ? 8 : 0);
   const isHd = options?.mode === 'hd';
   const useFunPrintPipeline =
     isHd || (options?.dither ?? 'sierra') === 'sierra' || preset === 'normal';
-  // FunPrint pipeline computes adaptive gamma + CLAHE + sharpen itself; normal_v2 adds +0.10 gamma
+  // FunPrint pipeline computes adaptive gamma + CLAHE + sharpen itself
   const baseGamma = options?.gamma ?? (useFunPrintPipeline ? 1.0 : 1.22);
-  const gamma = preset === 'normal_v2' ? baseGamma + 0.1 : baseGamma;
+  const gamma =
+    preset === 'normal_v2'
+      ? baseGamma + 0.1
+      : preset === 'hd_dither'
+        ? baseGamma + 0.08
+        : baseGamma;
   const sharpen = options?.sharpen ?? 0;
   const invert = options?.invert ?? false;
 
@@ -352,6 +359,15 @@ export function preprocessCanvasToGray(
 
   if (useFunPrintPipeline) {
     gray = applyFunPrintHdPipeline(gray, width, height);
+  }
+
+  // In Normal (1bpp), snap near-black (<=22) to pure 0 and near-white (>=245) to 255
+  // so Floyd-Steinberg never leaves stray white speckles on solid black backgrounds
+  if (preset === 'normal') {
+    for (let i = 0; i < gray.length; i++) {
+      if (gray[i] <= 22) gray[i] = 0;
+      else if (gray[i] >= 245) gray[i] = 255;
+    }
   }
 
   if (invert) {
