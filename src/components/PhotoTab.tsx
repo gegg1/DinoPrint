@@ -916,10 +916,29 @@ export function PhotoTab({
     itemId: string,
     e: React.PointerEvent<HTMLDivElement>
   ) => {
-    e.stopPropagation();
-    if (isCropping && itemId === selectedId) {
+    // Let unselected photos pass vertical scroll cleanly to the page; tap (onClick) selects them
+    if (itemId !== selectedId) {
       return;
     }
+    e.stopPropagation();
+    if (isCropping) {
+      return;
+    }
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    initPhotoGesture(itemId);
+  };
+
+  const handlePhotoClick = (
+    itemId: string,
+    e: React.MouseEvent<HTMLDivElement>
+  ) => {
+    e.stopPropagation();
+    if (itemId === selectedId) return;
     if (isCropping && selectedPhoto) {
       setIsCropping(false);
       void commitCropAndFrame(
@@ -930,13 +949,6 @@ export function PhotoTab({
       );
     }
     bringToFront(itemId);
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // ignore
-    }
-    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    initPhotoGesture(itemId);
   };
 
   const startCornerResize = (
@@ -1643,6 +1655,7 @@ export function PhotoTab({
                     return (
                       <div
                         key={item.id}
+                        onClick={(e) => handlePhotoClick(item.id, e)}
                         onPointerDown={(e) => handlePhotoPointerDown(item.id, e)}
                         onPointerMove={handlePhotoPointerMove}
                         onPointerUp={handlePhotoPointerUp}
@@ -1654,7 +1667,7 @@ export function PhotoTab({
                           width: `${(item.width / CANVAS_WIDTH) * 100}%`,
                           height: `${(displayH / receiptHeight) * 100}%`,
                           transform: `translate(-50%, -50%) rotate(${item.rotate}deg)`,
-                          touchAction: 'none',
+                          touchAction: isSel && !croppingThis ? 'none' : 'pan-y',
                           cursor: croppingThis ? 'default' : isSel ? 'grab' : 'pointer',
                         }}
                       >

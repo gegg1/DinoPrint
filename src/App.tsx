@@ -202,7 +202,7 @@ function AppShell() {
   const handleOpenInStudio = useCallback((payload: EditorIncomingPayload) => {
     setIncomingPayload(payload);
     setActiveTab('studio');
-    showToast('Відкрито в полотні');
+    showToast('Відкрито в редакторі');
   }, [showToast]);
 
   const handleConsumePayload = useCallback(() => {

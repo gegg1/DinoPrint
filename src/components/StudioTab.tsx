@@ -1038,7 +1038,7 @@ export function StudioTab({
       layers: [],
     }));
     setSelectedId(null);
-    showFeedback('ok', 'Полотно очищено. Undo поверне все назад.');
+    showFeedback('ok', 'Очищено. Можна повернути назад.');
   };
 
   const handlePreview = async () => {
@@ -1241,7 +1241,7 @@ export function StudioTab({
                   borderColor: doc.autoHeight ? 'var(--accent)' : 'var(--border)',
                   color: doc.autoHeight ? 'var(--accent)' : 'var(--ink)',
                 }}
-                title="Перемкнути автовисоту полотна"
+                title="Перемкнути автовисоту чека"
               >
                 {doc.autoHeight ? 'Авто' : 'Фікс'}: {heightMm} мм
               </button>
@@ -1342,7 +1342,12 @@ export function StudioTab({
                 onPointerCancel={handlePointerUp}
                 className="block w-full h-auto select-none"
                 style={{
-                  touchAction: 'none',
+                  touchAction:
+                    interactionMode === 'draw' ||
+                    interactionMode === 'shape' ||
+                    selectedId !== null
+                      ? 'none'
+                      : 'pan-y',
                   cursor:
                     interactionMode === 'draw' || interactionMode === 'shape'
                       ? 'crosshair'
@@ -2526,7 +2531,7 @@ export function StudioTab({
                       color: 'var(--ink-secondary)',
                     }}
                   >
-                    Поки немає шарів поверх полотна.
+                    Поки немає елементів.
                   </p>
                 ) : (
                   [...doc.layers].reverse().map((layer, revIdx) => {
