@@ -130,7 +130,7 @@ export class CapacitorBleTransport implements PrinterTransport {
     const onStep = options?.onStep;
 
     onStep?.('Ініціалізація Bluetooth...');
-    await BleClient.initialize({ androidNeverForLocation: false });
+    await BleClient.initialize({ androidNeverForLocation: true });
 
     onStep?.('Перевірка Bluetooth...');
     try {
@@ -167,26 +167,8 @@ export class CapacitorBleTransport implements PrinterTransport {
       }
     }
 
-    // First connect / scan flow: ensure Location Services are enabled on Android
-    try {
-      const locationEnabled = await BleClient.isLocationEnabled();
-      if (!locationEnabled) {
-        onStep?.('Увімкніть Геолокацію (GPS) для пошуку BLE-принтера та повторіть спробу.');
-        try {
-          await BleClient.openLocationSettings();
-        } catch {
-          // Ignore if settings could not be opened
-        }
-        throw new Error(
-          'Для пошуку принтера по Bluetooth потрібно увімкнути Геолокацію (GPS). Увімкніть її у відкритих налаштуваннях і натисніть «Підключити» ще раз.',
-        );
-      }
-    } catch (err) {
-      if (err instanceof Error && err.message.includes('Геолокацію')) {
-        throw err;
-      }
-      // On iOS/platforms without isLocationEnabled, continue scanning
-    }
+    // Scan flow (Android 12+ uses BLUETOOTH_SCAN neverForLocation — no GPS needed;
+    // Android 10/11 still has ACCESS_FINE_LOCATION maxSdkVersion="30" in manifest)
 
     onStep?.('Пошук принтера...');
     let device;
