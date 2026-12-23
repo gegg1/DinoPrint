@@ -1,4 +1,4 @@
-import { BookOpen, Download, Globe, Moon, Sun } from 'lucide-react';
+import { BookOpen, Download, Globe, Moon, Power, Sun } from 'lucide-react';
 import type { ThemeMode } from '../types';
 
 export const APK_DOWNLOAD_URL =
@@ -126,6 +126,40 @@ export function DownloadPage({
             <BookOpen className="h-4 w-4" style={{ color: 'var(--accent)' }} />
             Подивитись туторіал
           </button>
+
+          <div
+            className="space-y-2 rounded-2xl border p-3.5 text-left text-xs leading-relaxed"
+            style={{
+              backgroundColor: 'var(--surface)',
+              borderColor: 'var(--border)',
+              color: 'var(--ink-secondary)',
+            }}
+          >
+            <p className="flex items-center gap-1.5 font-semibold" style={{ color: 'var(--ink)' }}>
+              <Power className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
+              Як увімкнути та вимкнути
+            </p>
+            <p>
+              <strong style={{ color: 'var(--ink)' }}>Увімкнути:</strong> затисни й утримуй кнопку
+              живлення пару секунд.
+              <br />
+              <strong style={{ color: 'var(--ink)' }}>Вимкнути:</strong> так само затисни й утримуй
+              цю ж кнопку.
+            </p>
+          </div>
+
+          <div
+            className="rounded-2xl border px-3.5 py-3 text-left text-[11px] leading-relaxed"
+            style={{
+              backgroundColor: 'var(--elevated)',
+              borderColor: 'var(--border)',
+              color: 'var(--ink-secondary)',
+            }}
+          >
+            Стокова прога теж є — <strong style={{ color: 'var(--ink)' }}>FunPrint</strong>, але
+            китайці нарішали какіша: у ній немає покращених алгоритмів друку та убогий переклад.
+            Якщо раптом треба — вона теж працює, звісно.
+          </div>
         </div>
       </div>
 
