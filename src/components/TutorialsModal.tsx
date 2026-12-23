@@ -128,8 +128,8 @@ function ModesAndHeadGuide() {
       >
         <p className="mb-1.5 text-sm font-bold">High Speed (Швидкий)</p>
         <p style={{ color: 'var(--ink-secondary)' }}>
-          Стандартний режим із відтінками та дрібною «ряб’ю», як у стоковому FunPrint. Підходить
-          для всього: фото, тексту, тудушок, чеків, QR-кодів і великих черг без ліміту.
+          Стандартний режим із відтінками та дрібною «ряб’ю». Підходить для всього: фото, тексту,
+          тудушок, чеків, QR-кодів і великих черг без ліміту.
         </p>
       </div>
 
@@ -139,8 +139,8 @@ function ModesAndHeadGuide() {
       >
         <p className="mb-1.5 text-sm font-bold">HD (16 відтінків)</p>
         <p style={{ color: 'var(--ink-secondary)' }}>
-          Передає плавні півтони без «зерна». Щоб берегти термоголовку, одночасно дозволено не
-          більше <strong>5 фото</strong> в черзі або 5 копій підряд.
+          Передає плавні півтони без «зерна». Одночасно в черзі або підряд дозволено до{' '}
+          <strong>5 фото</strong>.
         </p>
       </div>
 
@@ -153,8 +153,8 @@ function ModesAndHeadGuide() {
           {[
             { pct: '88%', name: 'Неглибокий', note: 'економ, для чорного тексту' },
             { pct: '93%', name: 'Середній', note: 'дефолт для High Speed' },
-            { pct: '98%', name: 'Глибокий', note: 'дефолт для HD (безпечно)' },
-            { pct: '100%', name: 'Нетиповий', note: 'макс. яскравість, не зловживай' },
+            { pct: '98%', name: 'Глибокий', note: 'дефолт для HD' },
+            { pct: '100%', name: 'Нетиповий', note: 'максимальна насиченість' },
           ].map((item) => (
             <div
               key={item.pct}
@@ -176,18 +176,18 @@ function ModesAndHeadGuide() {
       </div>
 
       <div
-        className="flex items-start gap-2 rounded-xl border px-3 py-2.5"
-        style={{
-          backgroundColor: 'var(--warning-soft)',
-          borderColor: 'var(--warning)',
-          color: 'var(--warning)',
-        }}
+        className="space-y-1.5 rounded-xl border p-3"
+        style={{ backgroundColor: 'var(--elevated)', borderColor: 'var(--border)' }}
       >
-        <Flame className="mt-0.5 h-4 w-4 shrink-0" />
-        <p>
-          Якщо температура головки перевищить <strong>45°C</strong>, додаток сам зупинить друк,
-          поки принтер трохи не охолоне. Раз на місяць протирай термоголовку сухою ватною
-          паличкою.
+        <p style={{ color: 'var(--ink-secondary)' }}>
+          <strong style={{ color: 'var(--ink)' }}>Автозахист:</strong> програма сама стежить за
+          температурою головки, автоматично знижує нагрів при нагріванні та зупиняє друк, якщо
+          головка перегрілась.
+        </p>
+        <p style={{ color: 'var(--ink-secondary)' }}>
+          <strong style={{ color: 'var(--ink)' }}>Якщо фото блідне:</strong> перед друком відкрий{' '}
+          <strong style={{ color: 'var(--ink)' }}>«Тонкі налаштування»</strong> й трішки підкрути
+          контрастність та гаму (наприклад, гаму на <strong style={{ color: 'var(--ink)' }}>+0.10</strong>).
         </p>
       </div>
     </div>

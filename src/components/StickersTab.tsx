@@ -140,8 +140,24 @@ async function renderStickerSheet(
   canvas.width = WIDTH;
 
   if (layout.cols === 1 && layout.rows === 1) {
-    const drawW = isDivider ? WIDTH - pad * 2 : sizeOpt.singlePx;
-    const drawH = isDivider ? Math.round(sizeOpt.singlePx * 0.45) : sizeOpt.singlePx;
+    if (isDivider) {
+      // Dividers use a 100x100 square SVG with artwork centered in the middle band (~y 30..70).
+      // Draw 1:1 without stretching, cropped vertically to keep crisp circles & perforation.
+      const side = Math.min(WIDTH - pad * 2, Math.round(sizeOpt.singlePx * 1.15));
+      const stripH = Math.max(72, Math.round(side * 0.42));
+      canvas.height = stripH + pad * 2;
+      const ctx = canvas.getContext('2d')!;
+      ctx.fillStyle = invert ? '#000000' : '#FFFFFF';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      const x = Math.round((WIDTH - side) / 2);
+      const y = Math.round((canvas.height - side) / 2);
+      ctx.drawImage(img, x, y, side, side);
+      return { dataUrl: canvas.toDataURL('image/png'), width: canvas.width, height: canvas.height };
+    }
+
+    const drawW = sizeOpt.singlePx;
+    const drawH = sizeOpt.singlePx;
     canvas.height = drawH + pad * 2;
     const ctx = canvas.getContext('2d')!;
     ctx.fillStyle = invert ? '#000000' : '#FFFFFF';
@@ -184,11 +200,15 @@ async function renderStickerSheet(
         ctx.restore();
       }
 
-      const iconW = Math.round(cellW * scaleFactor);
-      const iconH = Math.round(cellH * scaleFactor);
-      const ix = cx + Math.round((cellW - iconW) / 2);
-      const iy = cy + Math.round((cellH - iconH) / 2);
-      ctx.drawImage(img, ix, iy, iconW, iconH);
+      // Keep 1:1 aspect ratio so dividers (perforation, dots, waves) never distort
+      const iconSide = Math.round(cellW * scaleFactor);
+      const ix = cx + Math.round((cellW - iconSide) / 2);
+      const iy = cy + Math.round((cellH - iconSide) / 2);
+      ctx.save();
+      drawRoundedRect(ctx, cx + 2, cy + 2, cellW - 4, cellH - 4, 8);
+      ctx.clip();
+      ctx.drawImage(img, ix, iy, iconSide, iconSide);
+      ctx.restore();
     }
   }
 

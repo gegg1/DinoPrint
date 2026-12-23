@@ -222,7 +222,7 @@ export function PrintPreviewModal({
     (isConnected || isPrinting) &&
     ((batteryPct !== null && batteryPct <= LOW_BATTERY_WARN_PCT) || Boolean(status?.lowBattery));
   const showOverheatBanner =
-    (isConnected || isPrinting) && status !== null && status.headTempC > MAX_HEAD_TEMP_C;
+    (isConnected || isPrinting) && status !== null && status.headTempC >= MAX_HEAD_TEMP_C;
   const showNoPaperBanner =
     (isConnected || isPrinting) && status !== null && !status.paperLoaded;
 
@@ -538,8 +538,8 @@ export function PrintPreviewModal({
                   <span
                     className="font-mono-num flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] font-medium"
                     style={{
-                      backgroundColor: status.headTempC > MAX_HEAD_TEMP_C ? 'var(--danger-soft)' : 'var(--surface)',
-                      color: status.headTempC > MAX_HEAD_TEMP_C ? 'var(--danger)' : 'var(--ink)',
+                      backgroundColor: status.headTempC >= MAX_HEAD_TEMP_C ? 'var(--danger-soft)' : 'var(--surface)',
+                      color: status.headTempC >= MAX_HEAD_TEMP_C ? 'var(--danger)' : 'var(--ink)',
                     }}
                   >
                     <Thermometer className="h-3 w-3" />
@@ -619,7 +619,7 @@ export function PrintPreviewModal({
                 }}
               >
                 <p className="text-xs font-bold">High Speed</p>
-                <p className="text-[10px] opacity-80">Як у FunPrint · відтінки</p>
+                <p className="text-[10px] opacity-80">Швидкий · відтінки</p>
               </button>
               <button
                 type="button"
@@ -637,7 +637,7 @@ export function PrintPreviewModal({
               </button>
             </div>
 
-            {/* FunPrint Concentration presets (4 exact levels) */}
+            {/* Concentration presets (4 levels) */}
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-semibold">Концентрація</span>
@@ -668,12 +668,6 @@ export function PrintPreviewModal({
                   );
                 })}
               </div>
-
-              {options.mode === 'hd' && options.intensity >= 100 && (
-                <p className="text-[10px] leading-snug" style={{ color: 'var(--warning)' }}>
-                  Максимальний нагрів (100%) — не друкуйте багато фото підряд, щоб берегти головку.
-                </p>
-              )}
             </div>
 
             {/* Print Direction */}

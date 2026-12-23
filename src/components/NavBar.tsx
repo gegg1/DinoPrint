@@ -2,8 +2,8 @@ import {
   CheckSquare,
   Image as ImageIcon,
   Layers,
+  PenTool,
   Sparkles,
-  Type,
 } from 'lucide-react';
 import type { AppTab } from '../types';
 
@@ -13,11 +13,11 @@ export interface NavBarProps {
   batchCount: number;
 }
 
-const NAV_ITEMS: { id: AppTab; label: string; Icon: typeof Type }[] = [
+const NAV_ITEMS: { id: AppTab; label: string; Icon: typeof PenTool }[] = [
   { id: 'photo', label: 'Фото', Icon: ImageIcon },
-  { id: 'studio', label: 'Текст', Icon: Type },
+  { id: 'studio', label: 'Полотно', Icon: PenTool },
   { id: 'todo', label: 'Тудушки', Icon: CheckSquare },
-  { id: 'stickers', label: 'Стікери', Icon: Sparkles },
+  { id: 'stickers', label: 'Інше', Icon: Sparkles },
   { id: 'batch', label: 'Черга', Icon: Layers },
 ];
 

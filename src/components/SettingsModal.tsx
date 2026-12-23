@@ -21,7 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { usePrinter } from '../printer/usePrinter';
-import { CONCENTRATION_PRESETS, DEFAULT_KNOWN_MAC, type PaperType, type PrintMode, type ThemeMode } from '../types';
+import { CONCENTRATION_PRESETS, DEFAULT_KNOWN_MAC, MAX_HEAD_TEMP_C, type PaperType, type PrintMode, type ThemeMode } from '../types';
 
 export interface SettingsModalProps {
   open: boolean;
@@ -315,7 +315,7 @@ export function SettingsModal({
                     className="font-mono-num text-sm font-bold"
                     style={{
                       color:
-                        status && status.headTempC > 45
+                        status && status.headTempC >= MAX_HEAD_TEMP_C
                           ? 'var(--danger)'
                           : 'var(--ink)',
                     }}
@@ -607,7 +607,7 @@ export function SettingsModal({
                 }}
               >
                 <p className="font-bold">High Speed (1bpp)</p>
-                <p className="text-[11px] opacity-80">Дефолт · як у FunPrint</p>
+                <p className="text-[11px] opacity-80">Швидкий друк · відтінки</p>
               </button>
               <button
                 type="button"
