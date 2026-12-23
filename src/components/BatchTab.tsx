@@ -42,7 +42,7 @@ export interface BatchTabProps {
 
 const KIND_LABELS: Record<BatchItemKind, string> = {
   photo: 'Фото',
-  studio: 'Полотно',
+  studio: 'Текст',
   todo: 'Туду',
   sticker: 'Стікер',
 };
