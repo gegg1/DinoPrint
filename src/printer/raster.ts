@@ -34,29 +34,14 @@ function clampByte(v: number): number {
 }
 
 /**
- * Official FunPrint (com.fun.mxw) adaptive gamma lookup from mean luminance
- * (ProcessPictures.getChecksumsForGamma).
- */
-function getFunPrintAdaptiveGamma(mean: number): number {
-  if (mean < 130) return 0.9;
-  if (mean < 150) return 0.95;
-  if (mean < 180) return 1.0;
-  if (mean < 190) return 1.05;
-  if (mean < 210) return 1.1;
-  if (mean < 230) return 1.2;
-  if (mean >= 240) return 1.3;
-  return 1.0;
-}
-
-/**
  * OpenCV-equivalent CLAHE (Contrast Limited Adaptive Histogram Equalization)
- * with configurable clipLimit and tileGridSize (FunPrint uses 2.0, 8x8).
+ * with configurable clipLimit and tileGridSize (8x8).
  */
 function applyClahe(
   src: Uint8Array,
   width: number,
   height: number,
-  clipLimit: number = 2.0,
+  clipLimit: number = 2.5,
   gridSize: number = 8,
 ): Uint8Array {
   if (width <= 1 || height <= 1) return src.slice();
@@ -155,42 +140,83 @@ function applyClahe(
 }
 
 /**
- * Exact official FunPrint (com.fun.mxw) HD 4bpp preprocessing pipeline
- * from OpencvUtilsWXModule.getBitMapHexForV5xGrayPrint + ProcessPictures:
- * 1. Adaptive gamma based on mean luminance
- * 2. Contrast scale (alpha = mean >= 200 ? 1.07 : 1.06)
- * 3. CLAHE local histogram equalization (clipLimit = 2.0, 8x8 tiles)
- * 4. 3x3 Laplacian sharpen [0,-1,0; -1,5,-1; 0,-1,0]
+ * Thermal-paper-calibrated HD / High Speed preprocessing pipeline.
+ * Builds on FunPrint's CLAHE + 3x3 sharpen, but replaces FunPrint's brightening
+ * (gamma 0.9 / alpha 1.06) with percentile auto-levels + thermal midtone darkening
+ * so photos print rich and dark at safe 0xA2 <= 100 without stressing the head.
+ * Pure white (>= 252) stays spotless 255 for Polaroid borders and backgrounds.
  */
 export function applyFunPrintHdPipeline(
   gray: Uint8Array,
   width: number,
   height: number,
+  mode: PrintMode = 'hd',
 ): Uint8Array {
   const len = gray.length;
   if (len === 0) return gray.slice();
 
-  let sum = 0;
-  for (let i = 0; i < len; i++) sum += gray[i];
-  const mean = sum / len;
-
-  const adaptiveGamma = getFunPrintAdaptiveGamma(mean);
-  const alpha = mean >= 200 ? 1.07 : 1.06;
-
-  // Step 1 + 2: Adaptive gamma + contrast scale via 256-entry LUT
-  const toneLut = new Uint8Array(256);
-  for (let i = 0; i < 256; i++) {
-    const g = Math.pow(i / 255, adaptiveGamma) * 255;
-    toneLut[i] = clampByte(g * alpha);
-  }
-
-  const toned = new Uint8Array(len);
+  // Step 1: Soft percentile auto-levels (2%..98%) ignoring pure white borders (>= 252)
+  const hist = new Uint32Array(256);
+  let nonWhiteCount = 0;
   for (let i = 0; i < len; i++) {
-    toned[i] = toneLut[gray[i]];
+    const v = gray[i];
+    if (v < 252) {
+      hist[v]++;
+      nonWhiteCount++;
+    }
   }
 
-  // Step 3: CLAHE (clipLimit = 2.0, 8x8 tile grid)
-  const clahe = applyClahe(toned, width, height, 2.0, 8);
+  let pLow = 0;
+  let pHigh = 250;
+  if (nonWhiteCount > 64) {
+    const lowTarget = Math.floor(nonWhiteCount * 0.02);
+    const highTarget = Math.floor(nonWhiteCount * 0.98);
+    let acc = 0;
+    let foundLow = false;
+    for (let i = 0; i < 252; i++) {
+      acc += hist[i];
+      if (!foundLow && acc >= lowTarget) {
+        pLow = i;
+        foundLow = true;
+      }
+      if (acc >= highTarget) {
+        pHigh = i;
+        break;
+      }
+    }
+  }
+
+  const stretched = new Uint8Array(len);
+  const span = pHigh - pLow;
+  if (span >= 20) {
+    const scale = 248 / span;
+    for (let i = 0; i < len; i++) {
+      const v = gray[i];
+      if (v >= 252) {
+        stretched[i] = 255;
+      } else {
+        stretched[i] = clampByte((v - pLow) * scale);
+      }
+    }
+  } else {
+    stretched.set(gray);
+  }
+
+  // Step 2: CLAHE local contrast equalization (clipLimit = 2.5, 8x8 tile grid)
+  const clahe = applyClahe(stretched, width, height, 2.5, 8);
+
+  // Step 3: Thermal-paper midtone darkening gamma (HD: 1.42, High Speed: 1.30)
+  // Pulls washed-out midtones into the rich printable ink zone while keeping 255 pure white.
+  const thermalGamma = mode === 'hd' ? 1.42 : 1.3;
+  const gammaLut = new Uint8Array(256);
+  for (let i = 0; i < 256; i++) {
+    gammaLut[i] = clampByte(Math.pow(i / 255, thermalGamma) * 255);
+  }
+
+  const darkened = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    darkened[i] = gray[i] >= 252 ? 255 : gammaLut[clahe[i]];
+  }
 
   // Step 4: 3x3 Laplacian sharpen [0,-1,0; -1,5,-1; 0,-1,0]
   const sharpened = new Uint8Array(len);
@@ -198,15 +224,17 @@ export function applyFunPrintHdPipeline(
     const row = y * width;
     for (let x = 0; x < width; x++) {
       const idx = row + x;
-      if (x === 0 || y === 0 || x === width - 1 || y === height - 1) {
-        sharpened[idx] = clahe[idx];
+      if (gray[idx] >= 252) {
+        sharpened[idx] = 255;
+      } else if (x === 0 || y === 0 || x === width - 1 || y === height - 1) {
+        sharpened[idx] = darkened[idx];
       } else {
         const val =
-          clahe[idx] * 5 -
-          clahe[idx - 1] -
-          clahe[idx + 1] -
-          clahe[idx - width] -
-          clahe[idx + width];
+          darkened[idx] * 5 -
+          darkened[idx - 1] -
+          darkened[idx + 1] -
+          darkened[idx - width] -
+          darkened[idx + width];
         sharpened[idx] = clampByte(val);
       }
     }
@@ -348,7 +376,7 @@ export function preprocessCanvasToGray(
   }
 
   if (useFunPrintPipeline) {
-    gray = applyFunPrintHdPipeline(gray, width, height);
+    gray = applyFunPrintHdPipeline(gray, width, height, isHd ? 'hd' : 'fast');
   }
 
   if (invert) {

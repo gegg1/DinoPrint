@@ -393,12 +393,12 @@ function drawBasePhoto(
 
   ctx.drawImage(photoCanvas, destX, destY);
 
-  // Subtle polaroid bottom border when aspect is polaroid without explicit polaroid frame
+  // Bold polaroid border when aspect is polaroid without explicit polaroid frame
   if (adj.cropAspect === 'polaroid' && frame === 'none') {
     ctx.save();
     ctx.strokeStyle = '#000000';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(destX + 1, destY + 1, destW - 2, destH - 2);
+    ctx.lineWidth = 4;
+    ctx.strokeRect(destX + 2, destY + 2, destW - 4, destH - 4);
     ctx.restore();
   }
 }
@@ -476,21 +476,21 @@ export function drawFrame(
     }
 
     case 'polaroid': {
-      // Crisp outer hairline frame
-      ctx.lineWidth = 2;
-      ctx.strokeRect(3, 3, w - 6, h - 6);
-      // Inner photo aperture border
+      // Bold outer Polaroid frame (clearly visible on 203 dpi thermal paper)
+      ctx.lineWidth = 5;
+      ctx.strokeRect(5, 5, w - 10, h - 10);
+      // Bold inner photo aperture border
       const insets = getFrameInsets('polaroid');
-      ctx.lineWidth = 2.5;
+      ctx.lineWidth = 4;
       ctx.strokeRect(
-        insets.left - 1,
-        insets.top - 1,
-        w - insets.left - insets.right + 2,
-        h - insets.top - insets.bottom + 2
+        insets.left - 2,
+        insets.top - 2,
+        w - insets.left - insets.right + 4,
+        h - insets.top - insets.bottom + 4
       );
-      // Subtle ruled caption lines hint? Keep clean minimal polaroid!
+      // Clean minimal polaroid bottom accent line
       ctx.fillStyle = '#000000';
-      ctx.fillRect(w / 2 - 22, h - 22, 44, 2);
+      ctx.fillRect(w / 2 - 26, h - 24, 52, 4);
       break;
     }
 
