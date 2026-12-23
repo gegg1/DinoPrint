@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">DinoPrint</string>
+    <string name="title_activity_main">DinoPrint</string>
+    <string name="package_name">com.dinoprint.app</string>
+    <string name="custom_url_scheme">com.dinoprint.app</string>
+</resources>
