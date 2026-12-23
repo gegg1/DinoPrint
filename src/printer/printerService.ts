@@ -56,7 +56,8 @@ import {
 } from './storage';
 import { WebBluetoothTransport } from './webBluetoothTransport';
 
-const IDLE_POLL_INTERVAL_MS = 30_000;
+const IDLE_POLL_INTERVAL_MS = 2_000; // Lightweight 0xA1 poll every 2s (pauses in background)
+const BATTERY_POLL_EVERY_TICKS = 5; // Poll 0xAB battery every ~10s
 const WRITE_RETRY_BACKOFFS_MS = [20, 60, 120];
 
 export type PrinterPlatform = 'capacitor' | 'web' | 'unsupported';
@@ -198,6 +199,8 @@ export class PrinterService {
 
   private waiters = new Map<number, PendingWaiter[]>();
   private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private pollingInFlight = false;
+  private pollTick = 0;
   private cancelRequested = false;
   private busyPrinting = false;
 
@@ -279,11 +282,44 @@ export class PrinterService {
 
   private startIdlePolling(): void {
     this.stopIdlePolling();
+    this.pollTick = 0;
     this.pollTimer = setInterval(() => {
-      if (this.connectionState === 'connected' && !this.busyPrinting) {
-        void this.refreshTelemetry();
+      if (this.connectionState !== 'connected' || this.busyPrinting || this.pollingInFlight) {
+        return;
       }
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
+      void this.pollLightweightTelemetry();
     }, IDLE_POLL_INTERVAL_MS);
+  }
+
+  private async pollLightweightTelemetry(): Promise<void> {
+    if (!this.transport || !this.transport.isConnected() || this.busyPrinting || this.pollingInFlight) {
+      return;
+    }
+    this.pollingInFlight = true;
+    try {
+      this.pollTick++;
+      try {
+        await this.sendAndWait(makeGetStatusCommand(), CMD.GET_STATUS, 1500);
+      } catch {
+        // Ignore single tick timeout
+      }
+      if (
+        this.pollTick % BATTERY_POLL_EVERY_TICKS === 0 &&
+        this.transport?.isConnected() &&
+        !this.busyPrinting
+      ) {
+        try {
+          await this.sendAndWait(makeGetBatteryCommand(), CMD.GET_BATTERY, 1500);
+        } catch {
+          // Ignore single tick timeout
+        }
+      }
+    } finally {
+      this.pollingInFlight = false;
+    }
   }
 
   private stopIdlePolling(): void {
@@ -291,6 +327,7 @@ export class PrinterService {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
     }
+    this.pollingInFlight = false;
   }
 
   private pushBleLog(line: string): void {
@@ -333,23 +370,33 @@ export class PrinterService {
     switch (notif.cmdId) {
       case CMD.GET_STATUS: {
         const parsed = parseStatusPayload(notif.payload);
+        const prev = this.status;
+        const changed =
+          !prev ||
+          prev.headTempC !== parsed.headTempC ||
+          prev.paperLoaded !== parsed.paperLoaded ||
+          prev.errorCode !== parsed.errorCode ||
+          prev.lowBattery !== parsed.lowBattery ||
+          prev.state !== parsed.state;
         this.status = {
-          ...(this.status ?? createInitialStatus()),
+          ...(prev ?? createInitialStatus()),
           ...parsed,
           updatedAt: now,
         };
-        this.emit();
+        if (changed) this.emit();
         break;
       }
       case CMD.GET_BATTERY: {
         const batteryPct = parseBatteryPayload(notif.payload);
         if (batteryPct !== null) {
+          const prev = this.status;
+          const changed = !prev || prev.batteryPct !== batteryPct;
           this.status = {
-            ...(this.status ?? createInitialStatus()),
+            ...(prev ?? createInitialStatus()),
             batteryPct,
             updatedAt: now,
           };
-          this.emit();
+          if (changed) this.emit();
         }
         break;
       }
