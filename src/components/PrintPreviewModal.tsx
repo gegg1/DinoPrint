@@ -176,7 +176,14 @@ export function PrintPreviewModal({
       const { gray, width, height } = preprocessCanvasToGray(sourceImg, options);
       const encoded =
         options.mode === 'hd'
-          ? encode4bpp(gray, width, height, false, effectiveTailMm)
+          ? encode4bpp(
+              gray,
+              width,
+              height,
+              false,
+              effectiveTailMm,
+              options.qualityPreset === 'normal_v2'
+            )
           : encode1bpp(gray, width, height, options.dither, effectiveTailMm);
       const imageData = renderRasterPreview(
         encoded.data,
@@ -226,27 +233,55 @@ export function PrintPreviewModal({
   const showNoPaperBanner =
     (isConnected || isPrinting) && status !== null && !status.paperLoaded;
 
-  const switchMode = (nextMode: PrintMode) => {
+  const selectModeCard = (card: 'fast' | 'normal' | 'normal_v2' | 'hd') => {
     setCopiesWarning(null);
+    const nextMode: PrintMode = card === 'hd' || card === 'normal_v2' ? 'hd' : 'fast';
     if (nextMode === 'hd' && copies > HD_MAX_COPIES) {
       setCopies(HD_MAX_COPIES);
       setCopiesWarning(`У режимі HD обмежено до ${HD_MAX_COPIES} копій підряд, щоб не перегріти головку.`);
     }
     setOptions((prev) => {
-      if (prev.mode === nextMode) return prev;
-      if (nextMode === 'hd') {
+      if (card === 'hd') {
         return {
           ...prev,
           mode: 'hd',
+          qualityPreset: 'standard',
+          dither: 'sierra',
           intensity: defaultHdIntensity,
           gamma: DEFAULT_HD_OPTIONS.gamma,
           contrast: DEFAULT_HD_OPTIONS.contrast,
           sharpen: DEFAULT_HD_OPTIONS.sharpen,
         };
       }
+      if (card === 'normal_v2') {
+        return {
+          ...prev,
+          mode: 'hd',
+          qualityPreset: 'normal_v2',
+          dither: 'sierra',
+          intensity: defaultHdIntensity,
+          gamma: DEFAULT_HD_OPTIONS.gamma,
+          contrast: DEFAULT_HD_OPTIONS.contrast,
+          sharpen: DEFAULT_HD_OPTIONS.sharpen,
+        };
+      }
+      if (card === 'normal') {
+        return {
+          ...prev,
+          mode: 'fast',
+          qualityPreset: 'normal',
+          dither: 'floyd',
+          intensity: defaultFastIntensity,
+          gamma: DEFAULT_FAST_OPTIONS.gamma,
+          contrast: DEFAULT_FAST_OPTIONS.contrast,
+          sharpen: DEFAULT_FAST_OPTIONS.sharpen,
+        };
+      }
       return {
         ...prev,
         mode: 'fast',
+        qualityPreset: 'standard',
+        dither: 'sierra',
         intensity: defaultFastIntensity,
         gamma: DEFAULT_FAST_OPTIONS.gamma,
         contrast: DEFAULT_FAST_OPTIONS.contrast,
@@ -254,6 +289,15 @@ export function PrintPreviewModal({
       };
     });
   };
+
+  const activeModeCard: 'fast' | 'normal' | 'normal_v2' | 'hd' =
+    options.qualityPreset === 'normal'
+      ? 'normal'
+      : options.qualityPreset === 'normal_v2'
+        ? 'normal_v2'
+        : options.mode === 'hd'
+          ? 'hd'
+          : 'fast';
 
   const adjustCopies = (delta: number) => {
     const next = copies + delta;
@@ -436,7 +480,13 @@ export function PrintPreviewModal({
                   color: 'var(--ink)',
                 }}
               >
-                {options.mode === 'hd' ? 'HD 4bpp' : 'High Speed'}
+                {activeModeCard === 'normal'
+                  ? 'Normal 1bpp'
+                  : activeModeCard === 'normal_v2'
+                    ? 'Normal v2'
+                    : options.mode === 'hd'
+                      ? 'HD 4bpp'
+                      : 'High Speed'}
               </span>
               <span
                 className="rounded-full border px-2.5 py-0.5 text-[11px] font-medium"
@@ -605,36 +655,35 @@ export function PrintPreviewModal({
               </div>
             )}
 
-            {/* Mode switcher */}
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => switchMode('fast')}
-                disabled={isPrinting}
-                className="rounded-xl border px-3 py-2 text-left transition-colors disabled:opacity-60"
-                style={{
-                  backgroundColor: options.mode === 'fast' ? 'var(--accent-soft)' : 'var(--elevated)',
-                  borderColor: options.mode === 'fast' ? 'var(--accent)' : 'var(--border)',
-                  color: options.mode === 'fast' ? 'var(--accent)' : 'var(--ink)',
-                }}
-              >
-                <p className="text-xs font-bold">High Speed</p>
-                <p className="text-[10px] opacity-80">Швидкий · відтінки</p>
-              </button>
-              <button
-                type="button"
-                onClick={() => switchMode('hd')}
-                disabled={isPrinting}
-                className="rounded-xl border px-3 py-2 text-left transition-colors disabled:opacity-60"
-                style={{
-                  backgroundColor: options.mode === 'hd' ? 'var(--accent-soft)' : 'var(--elevated)',
-                  borderColor: options.mode === 'hd' ? 'var(--accent)' : 'var(--border)',
-                  color: options.mode === 'hd' ? 'var(--accent)' : 'var(--ink)',
-                }}
-              >
-                <p className="text-xs font-bold">HD (4bpp)</p>
-                <p className="text-[10px] opacity-80">16 відтінків · до 5 фото</p>
-              </button>
+            {/* Mode switcher (High Speed / Normal / Normal v2 / HD) */}
+            <div className="grid grid-cols-2 gap-1.5">
+              {(
+                [
+                  { id: 'fast', title: 'High Speed', sub: 'Швидкий · відтінки' },
+                  { id: 'normal', title: 'Normal', sub: 'Дрібне зерно · 1bpp' },
+                  { id: 'normal_v2', title: 'Normal v2', sub: 'Насичений · 4bpp' },
+                  { id: 'hd', title: 'HD (4bpp)', sub: '16 відтінків · до 5 фото' },
+                ] as const
+              ).map((m) => {
+                const active = activeModeCard === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => selectModeCard(m.id)}
+                    disabled={isPrinting}
+                    className="rounded-xl border px-2.5 py-2 text-left transition-colors disabled:opacity-60"
+                    style={{
+                      backgroundColor: active ? 'var(--accent-soft)' : 'var(--elevated)',
+                      borderColor: active ? 'var(--accent)' : 'var(--border)',
+                      color: active ? 'var(--accent)' : 'var(--ink)',
+                    }}
+                  >
+                    <p className="text-xs font-bold">{m.title}</p>
+                    <p className="text-[10px] opacity-80">{m.sub}</p>
+                  </button>
+                );
+              })}
             </div>
 
             {/* Concentration presets (4 levels) */}

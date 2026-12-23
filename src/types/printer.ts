@@ -8,6 +8,7 @@ export const MAX_HEAD_TEMP_C = 54; // Paranoid cutoff: 11°C below 65°C JX-2R-0
 export const LOW_BATTERY_WARN_PCT = 20;
 
 export type PrintMode = 'fast' | 'hd';
+export type QualityPreset = 'standard' | 'normal' | 'normal_v2';
 export type PaperType = 'continuous' | 'labels';
 export type PrintOrientation = 'portrait' | 'landscape' | 'portrait_180';
 export type DitherMethod = 'sierra' | 'bayer' | 'halftone' | 'floyd' | 'atkinson' | 'threshold';
@@ -52,6 +53,7 @@ export interface SavedPrinter {
 
 export interface PrintOptions {
   mode: PrintMode;
+  qualityPreset?: QualityPreset; // 'standard' (High Speed / HD), 'normal' (fine 1bpp), 'normal_v2' (rich 4bpp)
   intensity: number; // FunPrint scale: 88 (Неглибокий), 93 (Середній), 98 (Глибокий), 100 (Нетиповий)
   dither: DitherMethod;
   brightness: number; // -100..100

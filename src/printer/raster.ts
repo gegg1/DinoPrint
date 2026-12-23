@@ -289,11 +289,14 @@ export function preprocessCanvasToGray(
   const rgba = imageData.data;
 
   const brightness = options?.brightness ?? 0;
-  const contrast = options?.contrast ?? 0;
+  const preset = options?.qualityPreset ?? 'standard';
+  const contrast = (options?.contrast ?? 0) + (preset === 'normal' ? 8 : preset === 'normal_v2' ? 10 : 0);
   const isHd = options?.mode === 'hd';
-  const useFunPrintPipeline = isHd || (options?.dither ?? 'sierra') === 'sierra';
-  // FunPrint pipeline computes adaptive gamma + CLAHE + sharpen itself
-  const gamma = options?.gamma ?? (useFunPrintPipeline ? 1.0 : 1.22);
+  const useFunPrintPipeline =
+    isHd || (options?.dither ?? 'sierra') === 'sierra' || preset === 'normal';
+  // FunPrint pipeline computes adaptive gamma + CLAHE + sharpen itself; normal_v2 adds +0.10 gamma
+  const baseGamma = options?.gamma ?? (useFunPrintPipeline ? 1.0 : 1.22);
+  const gamma = preset === 'normal_v2' ? baseGamma + 0.1 : baseGamma;
   const sharpen = options?.sharpen ?? 0;
   const invert = options?.invert ?? false;
 
@@ -571,6 +574,7 @@ export function encode4bpp(
   height: number,
   useDither: boolean = false,
   feedTailMm: number = 0,
+  liftDeadZone: boolean = false,
 ): { data: Uint8Array; lines: number; bytesPerRow: number } {
   const bytesPerRow = BYTES_PER_ROW_4BPP;
   const tailRows = Math.max(0, Math.round(feedTailMm * DOTS_PER_MM));
@@ -590,9 +594,14 @@ export function encode4bpp(
     for (let x = 0; x < w; x++) {
       const idx = y * w + x;
       const clampedGray = Math.max(0, Math.min(255, buf[idx]));
-      const level = useDither
+      let level = useDither
         ? Math.max(0, Math.min(15, Math.round(((255 - clampedGray) / 255) * 15)))
         : 15 - Math.min(15, Math.floor(clampedGray) >> 4);
+
+      if (liftDeadZone && level > 0) {
+        // Normal v2: lift pale thermal dead-zone (levels 1..4) into visible range 4..15 while keeping 0 spotless white
+        level = Math.min(15, Math.round(3 + (level / 15) * 12));
+      }
 
       if (useDither) {
         const quantizedGray = 255 - (level / 15) * 255;

@@ -882,7 +882,8 @@ export class PrinterService {
     const tailMm = resolved.paperType === 'labels' ? 0 : resolved.feedTailMm;
 
     if (resolved.mode === 'hd') {
-      const encoded = encode4bpp(gray, width, height, false, tailMm);
+      const liftDeadZone = resolved.qualityPreset === 'normal_v2';
+      const encoded = encode4bpp(gray, width, height, false, tailMm, liftDeadZone);
       await this.printRasterInternal(
         encoded.data,
         encoded.lines,
