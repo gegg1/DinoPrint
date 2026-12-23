@@ -8,3 +8,5 @@ android/local.properties
 .DS_Store
 .env.local
 *.apk
+*.keystore
+*.jks
