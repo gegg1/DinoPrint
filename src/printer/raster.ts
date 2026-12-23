@@ -290,20 +290,13 @@ export function preprocessCanvasToGray(
 
   const brightness = options?.brightness ?? 0;
   const preset = options?.qualityPreset ?? 'standard';
-  const contrast =
-    (options?.contrast ?? 0) +
-    (preset === 'normal' ? 8 : preset === 'normal_v2' ? 10 : preset === 'hd_dither' ? 8 : 0);
+  const contrast = (options?.contrast ?? 0) + (preset === 'normal' ? 8 : preset === 'normal_v2' ? 10 : 0);
   const isHd = options?.mode === 'hd';
   const useFunPrintPipeline =
     isHd || (options?.dither ?? 'sierra') === 'sierra' || preset === 'normal';
-  // FunPrint pipeline computes adaptive gamma + CLAHE + sharpen itself
+  // FunPrint pipeline computes adaptive gamma + CLAHE + sharpen itself; normal_v2 adds +0.10 gamma
   const baseGamma = options?.gamma ?? (useFunPrintPipeline ? 1.0 : 1.22);
-  const gamma =
-    preset === 'normal_v2'
-      ? baseGamma + 0.1
-      : preset === 'hd_dither'
-        ? baseGamma + 0.08
-        : baseGamma;
+  const gamma = preset === 'normal_v2' ? baseGamma + 0.1 : baseGamma;
   const sharpen = options?.sharpen ?? 0;
   const invert = options?.invert ?? false;
 
