@@ -45,10 +45,10 @@ describe('encode1bpp', () => {
     expect(encoded.data[100 * 48]).toBe(0x00);
   });
 
-  it('supports floyd (serpentine), atkinson, bayer (8x8), and halftone (4x4) dithering without throwing', () => {
+  it('supports sierra (FunPrint High Speed), floyd, atkinson, bayer (8x8), and halftone (4x4) dithering without throwing', () => {
     const height = 16;
     const gray = new Uint8Array(PRINTER_WIDTH * height).fill(128);
-    for (const method of ['floyd', 'atkinson', 'bayer', 'halftone'] as const) {
+    for (const method of ['sierra', 'floyd', 'atkinson', 'bayer', 'halftone'] as const) {
       const encoded = encode1bpp(gray, PRINTER_WIDTH, height, method, 0);
       expect(encoded.bytesPerRow).toBe(48);
       expect(encoded.lines).toBe(MIN_PRINT_LINES);

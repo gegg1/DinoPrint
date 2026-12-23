@@ -291,8 +291,9 @@ export function preprocessCanvasToGray(
   const brightness = options?.brightness ?? 0;
   const contrast = options?.contrast ?? 0;
   const isHd = options?.mode === 'hd';
-  // Fast mode uses thermal-optimized gamma (1.22); HD uses FunPrint's adaptive gamma + CLAHE pipeline
-  const gamma = options?.gamma ?? (isHd ? 1.0 : 1.22);
+  const useFunPrintPipeline = isHd || (options?.dither ?? 'sierra') === 'sierra';
+  // FunPrint pipeline computes adaptive gamma + CLAHE + sharpen itself
+  const gamma = options?.gamma ?? (useFunPrintPipeline ? 1.0 : 1.22);
   const sharpen = options?.sharpen ?? 0;
   const invert = options?.invert ?? false;
 
@@ -346,7 +347,7 @@ export function preprocessCanvasToGray(
     gray[i] = clampByte(processed[i]);
   }
 
-  if (isHd) {
+  if (useFunPrintPipeline) {
     gray = applyFunPrintHdPipeline(gray, width, height);
   }
 
@@ -370,7 +371,7 @@ export function encode1bpp(
   gray: Uint8Array,
   width: number,
   height: number,
-  dither: DitherMethod = 'floyd',
+  dither: DitherMethod = 'sierra',
   feedTailMm: number = 0,
 ): { data: Uint8Array; lines: number; bytesPerRow: number } {
   const bytesPerRow = BYTES_PER_ROW_1BPP;
@@ -379,6 +380,68 @@ export function encode1bpp(
   const data = new Uint8Array(lines * bytesPerRow);
 
   const w = Math.min(width, PRINTER_WIDTH);
+
+  if (dither === 'sierra') {
+    // Exact official FunPrint High Speed (OpencvUtilsWXModule.SierraDithering):
+    // 3-row Sierra-3 integer error diffusion (/ 32):
+    //        *  5  3
+    //     2  4  5  4  2
+    //        2  3  2
+    const errBuf = new Int32Array(w * height);
+    for (let y = 0; y < height; y++) {
+      const srcRow = y * width;
+      const dstRow = y * w;
+      for (let x = 0; x < w; x++) {
+        errBuf[dstRow + x] = gray[srcRow + x];
+      }
+    }
+
+    for (let y = 0; y < height; y++) {
+      const rowOffset = y * bytesPerRow;
+      const y0 = y * w;
+      const y1 = (y + 1) * w;
+      const y2 = (y + 2) * w;
+      const hasNext1 = y + 1 < height;
+      const hasNext2 = y + 2 < height;
+
+      for (let x = 0; x < w; x++) {
+        const idx = y0 + x;
+        const val = errBuf[idx];
+        let err: number;
+        if (val > 127) {
+          err = val - 255;
+        } else {
+          err = val;
+          data[rowOffset + (x >> 3)] |= 1 << (x & 7);
+        }
+
+        if (err === 0) continue;
+        const e5 = Math.trunc((err * 5) / 32);
+        const e4 = Math.trunc((err * 4) / 32);
+        const e3 = Math.trunc((err * 3) / 32);
+        const e2 = Math.trunc((err * 2) / 32);
+
+        if (x + 1 < w) errBuf[idx + 1] += e5;
+        if (x + 2 < w) errBuf[idx + 2] += e3;
+
+        if (hasNext1) {
+          if (x - 2 >= 0) errBuf[y1 + x - 2] += e2;
+          if (x - 1 >= 0) errBuf[y1 + x - 1] += e4;
+          errBuf[y1 + x] += e5;
+          if (x + 1 < w) errBuf[y1 + x + 1] += e4;
+          if (x + 2 < w) errBuf[y1 + x + 2] += e2;
+        }
+
+        if (hasNext2) {
+          if (x - 1 >= 0) errBuf[y2 + x - 1] += e2;
+          errBuf[y2 + x] += e3;
+          if (x + 1 < w) errBuf[y2 + x + 1] += e2;
+        }
+      }
+    }
+    return { data, lines, bytesPerRow };
+  }
+
   const buf = new Float32Array(w * height);
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < w; x++) {

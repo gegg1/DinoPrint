@@ -10,7 +10,7 @@ export const LOW_BATTERY_WARN_PCT = 20;
 export type PrintMode = 'fast' | 'hd';
 export type PaperType = 'continuous' | 'labels';
 export type PrintOrientation = 'portrait' | 'landscape' | 'portrait_180';
-export type DitherMethod = 'bayer' | 'halftone' | 'floyd' | 'atkinson' | 'threshold';
+export type DitherMethod = 'sierra' | 'bayer' | 'halftone' | 'floyd' | 'atkinson' | 'threshold';
 export type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'printing' | 'error';
 
 export const CONCENTRATION_PRESETS = [
@@ -66,12 +66,12 @@ export interface PrintOptions {
 
 export const DEFAULT_FAST_OPTIONS: PrintOptions = {
   mode: 'fast',
-  intensity: 93, // Середній (0x5D)
-  dither: 'floyd', // FunPrint High Speed: rich shades + subtle dot grain
+  intensity: 93, // Середній (0x5D, офіційний FunPrint High Speed)
+  dither: 'sierra', // Офіційний FunPrint High Speed: CLAHE + адаптивна гамма + sharpen + Sierra-3
   brightness: 0,
-  contrast: 12,
-  gamma: 1.22,
-  sharpen: 15,
+  contrast: 0,
+  gamma: 1.0,
+  sharpen: 0,
   invert: false,
   feedTailMm: 6,
   orientation: 'portrait',
@@ -81,7 +81,7 @@ export const DEFAULT_FAST_OPTIONS: PrintOptions = {
 export const DEFAULT_HD_OPTIONS: PrintOptions = {
   mode: 'hd',
   intensity: 98, // Глибокий (офіційний FunPrint: 98 = 0x62, макс. 100 = 0x64)
-  dither: 'floyd',
+  dither: 'sierra',
   brightness: 0,
   contrast: 0,
   gamma: 1.0,

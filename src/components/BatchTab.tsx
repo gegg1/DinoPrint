@@ -269,7 +269,7 @@ export function BatchTab({
           gamma: settings.mode === 'hd' ? 1.18 : 1.22,
           contrast: settings.mode === 'hd' ? 12 : 12,
           sharpen: settings.mode === 'hd' ? 10 : 15,
-          dither: 'floyd',
+          dither: 'sierra',
           brightness: 0,
           invert: false,
           orientation: 'portrait',
