@@ -6,6 +6,7 @@ import {
   MAX_HEAD_TEMP_C,
   PRINTER_WIDTH,
   type ConnectionState,
+  type PaperType,
   type PrintMode,
   type PrintOptions,
   type PrintProgress,
@@ -19,8 +20,11 @@ import {
   CMD,
   MODE_1BPP,
   MODE_4BPP,
+  MODE_LABEL_1BPP,
   crc8,
+  makeCalibrateLabelCommand,
   makeCancelCommand,
+  makeCoarseFeedCommand,
   makeFlushCommand,
   makeGetBatteryCommand,
   makeGetStatusCommand,
@@ -377,7 +381,7 @@ export class PrinterService {
     this.demoMode = enabled;
     this.lastError = null;
     this.statusMessage = enabled
-      ? 'Увімкнено демо-режим (віртуальний MXW01).'
+      ? 'Увімкнено демо-режим (віртуальний принтер).'
       : 'Демо-режим вимкнено.';
     this.emit();
   }
@@ -390,7 +394,7 @@ export class PrinterService {
     this.emit();
   }
 
-  async saveManualMac(mac: string, name: string = 'MXW01'): Promise<SavedPrinter> {
+  async saveManualMac(mac: string, name: string = 'Принтер'): Promise<SavedPrinter> {
     const printer = createManualSavedPrinter(mac, name);
     await saveSavedPrinter(printer);
     this.savedPrinter = printer;
@@ -562,9 +566,10 @@ export class PrinterService {
     mode: PrintMode,
     intensity: number,
     skipSafetyStatusCheck: boolean = false,
+    paperType: PaperType = 'continuous',
   ): Promise<void> {
     if (!this.transport || !this.transport.isConnected()) {
-      const msg = 'Спочатку підключіть принтер MXW01.';
+      const msg = 'Спочатку підключіть принтер.';
       this.lastError = msg;
       this.emit();
       throw new Error(msg);
@@ -576,8 +581,13 @@ export class PrinterService {
     const transport = this.transport;
     const isMock = transport.kind === 'mock';
     const bytesPerRow = mode === 'hd' ? BYTES_PER_ROW_4BPP : BYTES_PER_ROW_1BPP;
-    const modeByte = mode === 'hd' ? MODE_4BPP : MODE_1BPP;
-    const rowDelayMs = isMock ? 3 : mode === 'hd' ? 15 : 12;
+    const modeByte =
+      mode === 'hd'
+        ? MODE_4BPP
+        : paperType === 'labels'
+          ? MODE_LABEL_1BPP
+          : MODE_1BPP;
+    const rowDelayMs = isMock ? 3 : mode === 'hd' ? 18 : 15;
 
     this.busyPrinting = true;
     this.cancelRequested = false;
@@ -597,7 +607,7 @@ export class PrinterService {
     try {
       // 1. Set thermal intensity (0xA2)
       await transport.writeControl(makeSetIntensityCommand(intensity));
-      await sleep(25);
+      await sleep(50);
 
       // 2. Check status (0xA1) before printing
       if (!skipSafetyStatusCheck) {
@@ -667,6 +677,9 @@ export class PrinterService {
         for (let offset = rowStart; offset < rowEnd; offset += chunkSize) {
           const piece = raster.subarray(offset, Math.min(offset + chunkSize, rowEnd));
           await this.writeDataWithRetry(piece);
+          if (!isMock && chunkSize < bytesPerRow && offset + chunkSize < rowEnd) {
+            await sleep(5);
+          }
         }
 
         const sentRows = row + 1;
@@ -757,13 +770,28 @@ export class PrinterService {
   ): Promise<void> {
     const resolved = resolvePrintOptions(options);
     const { gray, width, height } = preprocessCanvasToGray(canvas, resolved);
+    const tailMm = resolved.paperType === 'labels' ? 0 : resolved.feedTailMm;
 
     if (resolved.mode === 'hd') {
-      const encoded = encode4bpp(gray, width, height, true, resolved.feedTailMm);
-      await this.printRasterInternal(encoded.data, encoded.lines, 'hd', resolved.intensity);
+      const encoded = encode4bpp(gray, width, height, true, tailMm);
+      await this.printRasterInternal(
+        encoded.data,
+        encoded.lines,
+        'hd',
+        resolved.intensity,
+        false,
+        resolved.paperType,
+      );
     } else {
-      const encoded = encode1bpp(gray, width, height, resolved.dither, resolved.feedTailMm);
-      await this.printRasterInternal(encoded.data, encoded.lines, 'fast', resolved.intensity);
+      const encoded = encode1bpp(gray, width, height, resolved.dither, tailMm);
+      await this.printRasterInternal(
+        encoded.data,
+        encoded.lines,
+        'fast',
+        resolved.intensity,
+        false,
+        resolved.paperType,
+      );
     }
   }
 
@@ -776,6 +804,30 @@ export class PrinterService {
     const lines = Math.max(1, Math.round(mm * DOTS_PER_MM));
     const blank = new Uint8Array(lines * BYTES_PER_ROW_1BPP);
     await this.printRasterInternal(blank, lines, 'fast', DEFAULT_FAST_OPTIONS.intensity, true);
+  }
+
+  async calibrateLabels(): Promise<void> {
+    if (!this.transport || !this.transport.isConnected()) {
+      throw new Error('Спочатку підключіть принтер.');
+    }
+    if (this.busyPrinting) {
+      throw new Error('Принтер уже друкує.');
+    }
+    this.statusMessage = 'Калібрування етикеток...';
+    this.emit();
+    await this.sendAndWait(makeCalibrateLabelCommand(), CMD.CALIBRATE_LABEL, 30_000);
+    await sleep(700);
+    await this.feedToNextLabel();
+    this.statusMessage = 'Етикетки відкалібровано.';
+    this.emit();
+  }
+
+  async feedToNextLabel(): Promise<void> {
+    if (!this.transport || !this.transport.isConnected()) {
+      throw new Error('Спочатку підключіть принтер.');
+    }
+    await this.transport.writeControl(makeCoarseFeedCommand(0));
+    await sleep(300);
   }
 
   async printTestStrip(mode: PrintMode = 'fast'): Promise<void> {

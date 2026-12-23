@@ -7,9 +7,12 @@ import {
   GATT_SERVICE_UUID,
   MODE_1BPP,
   MODE_4BPP,
+  MODE_LABEL_1BPP,
   NOTIFY_CHAR_UUID,
   clampIntensity,
   crc8,
+  makeCalibrateLabelCommand,
+  makeCoarseFeedCommand,
   makeCommand,
   makeGetBatteryCommand,
   makePrintRequestCommand,
@@ -29,6 +32,19 @@ describe('MXW01 protocol constants', () => {
     expect(DATA_CHAR_UUID).toBe('0000ae03-0000-1000-8000-00805f9b34fb');
     expect(MODE_1BPP).toBe(0x00);
     expect(MODE_4BPP).toBe(0x02);
+    expect(MODE_LABEL_1BPP).toBe(0x03);
+  });
+
+  it('builds label calibration (0xB2) and next-label feed (0xA3) commands', () => {
+    const cal = makeCalibrateLabelCommand();
+    expect(cal[2]).toBe(CMD.CALIBRATE_LABEL);
+    expect(cal[cal.length - 1]).toBe(0x00);
+
+    const feed = makeCoarseFeedCommand(0);
+    expect(feed[2]).toBe(CMD.COARSE_FEED);
+    expect(feed[6]).toBe(0x00);
+    expect(feed[7]).toBe(0x00);
+    expect(feed[feed.length - 1]).toBe(0xff);
   });
 });
 

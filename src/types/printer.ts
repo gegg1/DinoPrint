@@ -2,14 +2,23 @@ export const DEFAULT_KNOWN_MAC = '48:0F:57:13:38:F7';
 export const PRINTER_WIDTH = 384; // 48mm @ 8 dots/mm (203 dpi)
 export const DOTS_PER_MM = 8;
 export const MIN_PRINT_LINES = 90;
-export const MAX_SAFE_INTENSITY = 105;
+export const MAX_SAFE_INTENSITY = 100;
 export const MAX_FIRMWARE_INTENSITY = 0xc0; // 192
 export const MAX_HEAD_TEMP_C = 45;
 export const LOW_BATTERY_WARN_PCT = 20;
 
 export type PrintMode = 'fast' | 'hd';
-export type DitherMethod = 'floyd' | 'atkinson' | 'bayer' | 'threshold';
+export type PaperType = 'continuous' | 'labels';
+export type PrintOrientation = 'portrait' | 'landscape' | 'portrait_180';
+export type DitherMethod = 'bayer' | 'halftone' | 'floyd' | 'atkinson' | 'threshold';
 export type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'printing' | 'error';
+
+export const CONCENTRATION_PRESETS = [
+  { value: 88, label: 'Неглибокий', pct: '88%' },
+  { value: 93, label: 'Середній', pct: '93%' },
+  { value: 98, label: 'Глибокий', pct: '98%' },
+  { value: 100, label: 'Нетиповий', pct: '100%' },
+] as const;
 
 export type PrinterErrorCode =
   | 'ok'
@@ -43,38 +52,44 @@ export interface SavedPrinter {
 
 export interface PrintOptions {
   mode: PrintMode;
-  intensity: number; // FunPrint scale: 88, 98, 100 (optional boost up to 105)
+  intensity: number; // FunPrint scale: 88 (Неглибокий), 93 (Середній), 98 (Глибокий), 100 (Нетиповий)
   dither: DitherMethod;
   brightness: number; // -100..100
   contrast: number; // -100..100
-  gamma: number; // 0.4..2.2 (HD default 1.15 to prevent pale midtones)
+  gamma: number; // 0.4..2.2
   sharpen: number; // 0..100
   invert: boolean;
   feedTailMm: number; // extra blank paper feed at the end (mm)
+  orientation: PrintOrientation;
+  paperType: PaperType;
 }
 
 export const DEFAULT_FAST_OPTIONS: PrintOptions = {
   mode: 'fast',
-  intensity: 88,
-  dither: 'floyd',
+  intensity: 93, // Середній (0x5D)
+  dither: 'floyd', // FunPrint High Speed: rich shades + subtle dot grain
   brightness: 0,
-  contrast: 10,
-  gamma: 1.0,
+  contrast: 12,
+  gamma: 1.22,
   sharpen: 15,
   invert: false,
   feedTailMm: 6,
+  orientation: 'portrait',
+  paperType: 'continuous',
 };
 
 export const DEFAULT_HD_OPTIONS: PrintOptions = {
   mode: 'hd',
-  intensity: 100,
+  intensity: 98, // Глибокий (безпечний дефолт для головки; 100% Нетиповий поруч)
   dither: 'floyd',
   brightness: 0,
   contrast: 12,
-  gamma: 1.15,
+  gamma: 1.18,
   sharpen: 10,
   invert: false,
   feedTailMm: 6,
+  orientation: 'portrait',
+  paperType: 'continuous',
 };
 
 export interface PrintProgress {

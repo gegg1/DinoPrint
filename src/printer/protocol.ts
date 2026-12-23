@@ -27,6 +27,7 @@ export type CommandId = (typeof CMD)[keyof typeof CMD];
 // Print modes sent in 0xA9 payload
 export const MODE_1BPP = 0x00;
 export const MODE_4BPP = 0x02;
+export const MODE_LABEL_1BPP = 0x03;
 
 // Commands that require tail byte 0x00 instead of 0xFF
 const ZERO_TAIL_COMMANDS = new Set<number>([

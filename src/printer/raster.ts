@@ -14,12 +14,18 @@ export const BYTES_PER_ROW_4BPP = PRINTER_WIDTH / 2; // 192 bytes/row
 const PAPER_RGB: readonly [number, number, number] = [250, 249, 245]; // #FAF9F5
 const INK_RGB: readonly [number, number, number] = [26, 26, 26]; // #1A1A1A
 
-const BAYER_4X4 = [
-  [0, 8, 2, 10],
-  [12, 4, 14, 6],
-  [3, 11, 1, 9],
-  [15, 7, 13, 5],
+const BAYER_8X8 = [
+  [0, 48, 12, 60, 3, 51, 15, 63],
+  [32, 16, 44, 28, 35, 19, 47, 31],
+  [8, 56, 4, 52, 11, 59, 7, 55],
+  [40, 24, 36, 20, 43, 27, 39, 23],
+  [2, 50, 14, 62, 1, 49, 13, 61],
+  [34, 18, 46, 30, 33, 17, 45, 29],
+  [10, 58, 6, 54, 9, 57, 5, 53],
+  [42, 26, 38, 22, 41, 25, 37, 21],
 ];
+
+const BAYER_DITHER_FACTOR = 0.65;
 
 function clampByte(v: number): number {
   if (v <= 0) return 0;
@@ -41,10 +47,46 @@ export function preprocessCanvasToGray(
   const srcHeight =
     source instanceof HTMLImageElement ? source.naturalHeight || source.height : source.height;
 
-  const width = PRINTER_WIDTH;
+  const orientation = options?.orientation ?? 'portrait';
   const safeSrcWidth = Math.max(1, srcWidth);
   const safeSrcHeight = Math.max(1, srcHeight);
-  const height = Math.max(1, Math.round((safeSrcHeight * width) / safeSrcWidth));
+
+  // Rotate source first when printing landscape (90° CW) or upside-down (180°)
+  let orientedSource: HTMLCanvasElement | HTMLImageElement = source;
+  let orientedWidth = safeSrcWidth;
+  let orientedHeight = safeSrcHeight;
+
+  if (orientation === 'landscape' || orientation === 'portrait_180') {
+    const rotCanvas = document.createElement('canvas');
+    if (orientation === 'landscape') {
+      rotCanvas.width = safeSrcHeight;
+      rotCanvas.height = safeSrcWidth;
+    } else {
+      rotCanvas.width = safeSrcWidth;
+      rotCanvas.height = safeSrcHeight;
+    }
+    const rotCtx = rotCanvas.getContext('2d');
+    if (rotCtx) {
+      rotCtx.fillStyle = '#FFFFFF';
+      rotCtx.fillRect(0, 0, rotCanvas.width, rotCanvas.height);
+      rotCtx.save();
+      if (orientation === 'landscape') {
+        rotCtx.translate(rotCanvas.width, 0);
+        rotCtx.rotate(Math.PI / 2);
+      } else {
+        rotCtx.translate(rotCanvas.width, rotCanvas.height);
+        rotCtx.rotate(Math.PI);
+      }
+      rotCtx.drawImage(source, 0, 0, safeSrcWidth, safeSrcHeight);
+      rotCtx.restore();
+      orientedSource = rotCanvas;
+      orientedWidth = rotCanvas.width;
+      orientedHeight = rotCanvas.height;
+    }
+  }
+
+  const width = PRINTER_WIDTH;
+  const height = Math.max(1, Math.round((orientedHeight * width) / Math.max(1, orientedWidth)));
 
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -59,15 +101,15 @@ export function preprocessCanvasToGray(
   ctx.fillRect(0, 0, width, height);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(source, 0, 0, width, height);
+  ctx.drawImage(orientedSource, 0, 0, width, height);
 
   const imageData = ctx.getImageData(0, 0, width, height);
   const rgba = imageData.data;
 
   const brightness = options?.brightness ?? 0;
   const contrast = options?.contrast ?? 0;
-  // Thermal-optimized gamma (> 1 darkens midtones so HD prints aren't pale)
-  const gamma = options?.gamma ?? (options?.mode === 'hd' ? 1.15 : 1.0);
+  // Thermal-optimized gamma (> 1 darkens midtones so prints are rich and never under-drawn)
+  const gamma = options?.gamma ?? (options?.mode === 'hd' ? 1.18 : 1.22);
   const sharpen = options?.sharpen ?? 0;
   const invert = options?.invert ?? false;
 
@@ -152,16 +194,67 @@ export function encode1bpp(
     }
   }
 
+  if (dither === 'halftone') {
+    // Clustered-dot 4x4 halftone screen — crisp printable micro-dots like FunPrint High Speed
+    const spot = 4;
+    const center = 1.5;
+    for (let by = 0; by < height; by += spot) {
+      for (let bx = 0; bx < w; bx += spot) {
+        let sum = 0;
+        let count = 0;
+        for (let dy = 0; dy < spot && by + dy < height; dy++) {
+          for (let dx = 0; dx < spot && bx + dx < w; dx++) {
+            sum += buf[(by + dy) * w + (bx + dx)];
+            count++;
+          }
+        }
+        const darkness = 1 - sum / Math.max(1, count * 255); // 0=white, 1=black
+        const targetBlack = Math.round(darkness * spot * spot);
+
+        // Sort cell positions by distance from center for clean clustered dots
+        const cells: { dx: number; dy: number; dist: number }[] = [];
+        for (let dy = 0; dy < spot && by + dy < height; dy++) {
+          for (let dx = 0; dx < spot && bx + dx < w; dx++) {
+            cells.push({
+              dx,
+              dy,
+              dist: Math.hypot(dx - center, dy - center) + (dx === 1 && dy === 1 ? -0.1 : 0),
+            });
+          }
+        }
+        cells.sort((a, b) => a.dist - b.dist);
+
+        const rowFill = Math.min(cells.length, targetBlack);
+        for (let k = 0; k < rowFill; k++) {
+          const x = bx + cells[k].dx;
+          const y = by + cells[k].dy;
+          data[y * bytesPerRow + (x >> 3)] |= 1 << (x & 7);
+        }
+      }
+    }
+    return { data, lines, bytesPerRow };
+  }
+
+  const clamp255 = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : v);
+
   for (let y = 0; y < height; y++) {
     const rowOffset = y * bytesPerRow;
-    for (let x = 0; x < w; x++) {
+    // Serpentine traversal for Floyd-Steinberg eliminates diagonal worms & preserves rich shades
+    const reverse = dither === 'floyd' && (y & 1) === 1;
+    const xStart = reverse ? w - 1 : 0;
+    const xEnd = reverse ? -1 : w;
+    const xStep = reverse ? -1 : 1;
+
+    for (let x = xStart; x !== xEnd; x += xStep) {
       const idx = y * w + x;
-      const oldVal = buf[idx];
+      const oldVal = clamp255(buf[idx]);
       let isBlack: boolean;
 
       if (dither === 'bayer') {
-        const threshold = ((BAYER_4X4[y & 3][x & 3] + 0.5) / 16) * 255;
-        isBlack = oldVal < threshold;
+        // Bold 8x8 ordered Bayer dot matrix tuned for 203 dpi thermal printers
+        const bayerValue = BAYER_8X8[y & 7][x & 7];
+        const shifted = oldVal + (bayerValue - 31.5) * BAYER_DITHER_FACTOR * 4.0;
+        isBlack = shifted < 128;
       } else if (dither === 'threshold') {
         isBlack = oldVal < 128;
       } else {
@@ -170,11 +263,20 @@ export function encode1bpp(
         const err = oldVal - newVal;
 
         if (dither === 'floyd') {
-          if (x + 1 < w) buf[idx + 1] += (err * 7) / 16;
+          const nextX = x + xStep;
+          const prevX = x - xStep;
+          if (nextX >= 0 && nextX < w) {
+            buf[y * w + nextX] = clamp255(buf[y * w + nextX] + (err * 7) / 16);
+          }
           if (y + 1 < height) {
-            if (x > 0) buf[idx + w - 1] += (err * 3) / 16;
-            buf[idx + w] += (err * 5) / 16;
-            if (x + 1 < w) buf[idx + w + 1] += err / 16;
+            const nextRow = (y + 1) * w;
+            if (prevX >= 0 && prevX < w) {
+              buf[nextRow + prevX] = clamp255(buf[nextRow + prevX] + (err * 3) / 16);
+            }
+            buf[nextRow + x] = clamp255(buf[nextRow + x] + (err * 5) / 16);
+            if (nextX >= 0 && nextX < w) {
+              buf[nextRow + nextX] = clamp255(buf[nextRow + nextX] + err / 16);
+            }
           }
         } else if (dither === 'atkinson') {
           const share = err / 8;
@@ -358,7 +460,7 @@ export function renderCalibrationTestStrip(mac: string = DEFAULT_KNOWN_MAC): HTM
   ctx.font = 'bold 24px monospace';
   ctx.fillText('DINOPRINT TEST', width / 2, 42);
   ctx.font = '11px monospace';
-  ctx.fillText(`MXW01 • 384px • 203 dpi • MAC ${mac}`, width / 2, 57);
+  ctx.fillText(`384px • 203 dpi • MAC ${mac}`, width / 2, 57);
 
   // 16-level grayscale ramp
   ctx.fillStyle = '#000000';
@@ -404,7 +506,7 @@ export function renderCalibrationTestStrip(mac: string = DEFAULT_KNOWN_MAC): HTM
   ctx.font = '14px sans-serif';
   ctx.fillText('14px: Чіткий термодрук 203 dpi', 18, 246);
   ctx.font = 'bold 18px sans-serif';
-  ctx.fillText('18px: Калібрування MXW01', 18, 270);
+  ctx.fillText('18px: Калібрування друку', 18, 270);
   ctx.font = 'bold 26px sans-serif';
   ctx.fillText('26px: OK 100%', 18, 300);
 

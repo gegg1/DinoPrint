@@ -8,6 +8,7 @@ import { NavBar } from './components/NavBar';
 import { PrintPreviewModal } from './components/PrintPreviewModal';
 import { PrinterConnectSheet } from './components/PrinterConnectSheet';
 import { SettingsModal } from './components/SettingsModal';
+import { TutorialsModal } from './components/TutorialsModal';
 import { StudioTab } from './components/StudioTab';
 import { PhotoTab } from './components/PhotoTab';
 import { TodoTab } from './components/TodoTab';
@@ -23,6 +24,7 @@ import type {
   BatchItem,
   BatchPrintSettings,
   EditorIncomingPayload,
+  PaperType,
   PreviewRequest,
   PrintMode,
   ThemeMode,
@@ -34,18 +36,20 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 const THEME_STORAGE_KEY = 'dinoprint_theme';
-const DEFAULTS_STORAGE_KEY = 'dinoprint_print_defaults';
+const DEFAULTS_STORAGE_KEY = 'dinoprint_print_defaults_v2';
 
 interface PrintDefaults {
   defaultMode: PrintMode;
   defaultFastIntensity: number;
   defaultHdIntensity: number;
+  paperType: PaperType;
 }
 
 const INITIAL_DEFAULTS: PrintDefaults = {
   defaultMode: 'fast',
-  defaultFastIntensity: 88,
-  defaultHdIntensity: 100,
+  defaultFastIntensity: 93,
+  defaultHdIntensity: 98,
+  paperType: 'continuous',
 };
 
 function loadInitialTheme(): ThemeMode {
@@ -68,11 +72,12 @@ function loadInitialDefaults(): PrintDefaults {
       defaultFastIntensity:
         typeof parsed.defaultFastIntensity === 'number'
           ? parsed.defaultFastIntensity
-          : 88,
+          : 93,
       defaultHdIntensity:
         typeof parsed.defaultHdIntensity === 'number'
           ? parsed.defaultHdIntensity
-          : 100,
+          : 98,
+      paperType: parsed.paperType === 'labels' ? 'labels' : 'continuous',
     };
   } catch {
     return INITIAL_DEFAULTS;
@@ -97,6 +102,7 @@ function AppShell() {
   const [previewRequest, setPreviewRequest] = useState<PreviewRequest | null>(null);
   const [connectOpen, setConnectOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [tutorialsOpen, setTutorialsOpen] = useState(false);
 
   const [batchItems, setBatchItems] = useState<BatchItem[]>([]);
   const [batchSettings, setBatchSettings] = useState<BatchPrintSettings>({
@@ -326,6 +332,7 @@ function AppShell() {
         onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
         onOpenConnect={() => setConnectOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenTutorials={() => setTutorialsOpen(true)}
       />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -375,6 +382,7 @@ function AppShell() {
             <BatchTab
               items={batchItems}
               settings={batchSettings}
+              paperType={defaults.paperType}
               onUpdateSettings={handleUpdateBatchSettings}
               onAddItems={handleAddMultipleToBatch}
               onRemoveItem={handleRemoveBatchItem}
@@ -425,6 +433,7 @@ function AppShell() {
         defaultMode={defaults.defaultMode}
         defaultFastIntensity={defaults.defaultFastIntensity}
         defaultHdIntensity={defaults.defaultHdIntensity}
+        paperType={defaults.paperType}
         onOpenConnect={() => setConnectOpen(true)}
       />
 
@@ -441,10 +450,17 @@ function AppShell() {
         defaultMode={defaults.defaultMode}
         defaultFastIntensity={defaults.defaultFastIntensity}
         defaultHdIntensity={defaults.defaultHdIntensity}
+        paperType={defaults.paperType}
         onUpdateDefaults={handleUpdateDefaults}
+        onOpenTutorials={() => setTutorialsOpen(true)}
         canInstallPwa={canInstallPwa}
         onInstallPwa={handleInstallPwa}
         onNotify={(msg) => showToast(msg)}
+      />
+
+      <TutorialsModal
+        open={tutorialsOpen}
+        onClose={() => setTutorialsOpen(false)}
       />
     </div>
   );

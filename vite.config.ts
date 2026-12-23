@@ -11,9 +11,9 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.svg', 'icon-192.png', 'icon-512.png'],
       manifest: {
-        name: 'DinoPrint — MXW01 Термопринтер',
+        name: 'DinoPrint — Термопринтер',
         short_name: 'DinoPrint',
-        description: 'Студія друку для міні-термопринтера MXW01 (48 мм, 203 dpi)',
+        description: 'Студія друку для міні-термопринтера (48 мм, 203 dpi)',
         theme_color: '#F6F5F1',
         background_color: '#F6F5F1',
         display: 'standalone',

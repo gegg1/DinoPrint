@@ -1069,7 +1069,7 @@ async function renderReceipt(state: TodoState): Promise<HTMLCanvasElement> {
 
   ctx.textAlign = 'center';
   ctx.font = '700 12px "JetBrains Mono", monospace';
-  ctx.fillText('DINO-0042-MXW01', WIDTH / 2, y);
+  ctx.fillText('DINOPRINT-0042', WIDTH / 2, y);
   y += 22;
 
   ctx.font = '800 15px "JetBrains Mono", monospace';

@@ -25,11 +25,12 @@ import {
 } from '../batch/batchRules';
 import { usePrinter } from '../printer/usePrinter';
 import type { BatchItem, BatchItemKind, BatchPrintSettings } from '../types/batch';
-import { MAX_HEAD_TEMP_C, PRINTER_WIDTH, type PrintMode } from '../types/printer';
+import { MAX_HEAD_TEMP_C, PRINTER_WIDTH, type PaperType, type PrintMode } from '../types/printer';
 
 export interface BatchTabProps {
   items: BatchItem[];
   settings: BatchPrintSettings;
+  paperType: PaperType;
   onUpdateSettings: (patch: Partial<BatchPrintSettings>) => void;
   onAddItems: (items: Omit<BatchItem, 'id' | 'addedAt'>[]) => { allowed: boolean; reason?: string };
   onRemoveItem: (id: string) => void;
@@ -46,7 +47,12 @@ const KIND_LABELS: Record<BatchItemKind, string> = {
   sticker: 'Стікер',
 };
 
-const INTENSITY_PRESETS = [88, 98, 100] as const;
+const INTENSITY_PRESETS = [
+  { val: 88, label: 'Негл.' },
+  { val: 93, label: 'Серед.' },
+  { val: 98, label: 'Глиб.' },
+  { val: 100, label: 'Нетип.' },
+] as const;
 const GAP_PRESETS: (3 | 6 | 10)[] = [3, 6, 10];
 
 async function fileToResizedBatchItem(file: File): Promise<Omit<BatchItem, 'id' | 'addedAt'>> {
@@ -91,6 +97,7 @@ function waitMs(ms: number): Promise<void> {
 export function BatchTab({
   items,
   settings,
+  paperType,
   onUpdateSettings,
   onAddItems,
   onRemoveItem,
@@ -132,7 +139,7 @@ export function BatchTab({
     setLimitWarning(null);
     onUpdateSettings({
       mode: targetMode,
-      intensity: targetMode === 'hd' ? 100 : 88,
+      intensity: targetMode === 'hd' ? 98 : 93,
     });
   };
 
@@ -213,7 +220,7 @@ export function BatchTab({
     if (!printer.isReadyToPrint) {
       setRunBanner({
         kind: 'warning',
-        text: 'Спочатку підключіть принтер MXW01 або увімкніть демо-режим у верхній панелі.',
+        text: 'Спочатку підключіть принтер або увімкніть демо-режим у верхній панелі.',
       });
       return;
     }
@@ -258,13 +265,15 @@ export function BatchTab({
         await printer.printDataUrl(job.item.dataUrl, {
           mode: settings.mode,
           intensity: settings.intensity,
-          feedTailMm: settings.gapMm,
-          gamma: settings.mode === 'hd' ? 1.15 : 1.0,
-          contrast: settings.mode === 'hd' ? 12 : 10,
+          feedTailMm: paperType === 'labels' ? 0 : settings.gapMm,
+          gamma: settings.mode === 'hd' ? 1.18 : 1.22,
+          contrast: settings.mode === 'hd' ? 12 : 12,
           sharpen: settings.mode === 'hd' ? 10 : 15,
           dither: 'floyd',
           brightness: 0,
           invert: false,
+          orientation: 'portrait',
+          paperType,
         });
 
         // Cooldown pause between consecutive HD photos
@@ -311,7 +320,7 @@ export function BatchTab({
           <div>
             <h2 className="text-base font-bold tracking-tight text-[var(--ink)]">Черга пакетного друку</h2>
             <p className="text-xs text-[var(--ink-secondary)]">
-              Послідовний друк із захистом термоголовки MXW01 від перегріву.
+              Послідовний друк із захистом термоголовки від перегріву.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -359,7 +368,7 @@ export function BatchTab({
               }`}
             />
             <div>
-              <div className="text-sm font-bold text-[var(--ink)]">Швидкий (1bpp, без ліміту)</div>
+              <div className="text-sm font-bold text-[var(--ink)]">Швидкий (High Speed, без ліміту)</div>
               <div className="mt-0.5 text-xs text-[var(--ink-secondary)]">
                 Ідеально для чеків, тудушок, стікерів та великих партій фото.
               </div>
@@ -394,22 +403,23 @@ export function BatchTab({
         <div className="mt-4 grid grid-cols-1 gap-3 border-t border-[var(--border)] pt-4 sm:grid-cols-3">
           <div>
             <span className="mb-1.5 block text-[11px] font-bold uppercase tracking-wider text-[var(--ink-secondary)]">
-              Насиченість
+              Концентрація
             </span>
-            <div className="grid grid-cols-3 gap-1.5">
-              {INTENSITY_PRESETS.map((val) => (
+            <div className="grid grid-cols-4 gap-1">
+              {INTENSITY_PRESETS.map(({ val, label }) => (
                 <button
                   key={val}
                   type="button"
                   disabled={isRunning}
                   onClick={() => onUpdateSettings({ intensity: val })}
-                  className={`font-mono-num rounded-lg border py-1.5 text-xs font-bold ${
+                  className={`rounded-lg border py-1 text-center ${
                     settings.intensity === val
                       ? 'border-[var(--ink)] bg-[var(--ink)] text-[var(--surface)]'
                       : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink)]'
                   }`}
                 >
-                  {val}%
+                  <span className="block text-[9px] font-semibold leading-tight">{label}</span>
+                  <span className="font-mono-num block text-[10px] opacity-85">{val}%</span>
                 </button>
               ))}
             </div>

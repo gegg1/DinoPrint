@@ -4,6 +4,7 @@ import {
   BatteryFull,
   BatteryLow,
   BatteryMedium,
+  BookOpen,
   Check,
   Download,
   FlaskConical,
@@ -20,7 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { usePrinter } from '../printer/usePrinter';
-import { DEFAULT_KNOWN_MAC, type PrintMode, type ThemeMode } from '../types';
+import { CONCENTRATION_PRESETS, DEFAULT_KNOWN_MAC, type PaperType, type PrintMode, type ThemeMode } from '../types';
 
 export interface SettingsModalProps {
   open: boolean;
@@ -30,11 +31,14 @@ export interface SettingsModalProps {
   defaultMode: PrintMode;
   defaultFastIntensity: number;
   defaultHdIntensity: number;
+  paperType: PaperType;
   onUpdateDefaults: (patch: {
     defaultMode?: PrintMode;
     defaultFastIntensity?: number;
     defaultHdIntensity?: number;
+    paperType?: PaperType;
   }) => void;
+  onOpenTutorials: () => void;
   canInstallPwa: boolean;
   onInstallPwa: () => Promise<boolean>;
   onNotify: (msg: string) => void;
@@ -54,7 +58,9 @@ export function SettingsModal({
   defaultMode,
   defaultFastIntensity,
   defaultHdIntensity,
+  paperType,
   onUpdateDefaults,
+  onOpenTutorials,
   canInstallPwa,
   onInstallPwa,
   onNotify,
@@ -69,13 +75,15 @@ export function SettingsModal({
     unpair,
     refreshTelemetry,
     feedPaper,
+    calibrateLabels,
+    feedToNextLabel,
     printTestStrip,
   } = usePrinter();
 
   const [macInput, setMacInput] = useState(savedPrinter?.mac || DEFAULT_KNOWN_MAC);
   const [confirmUnpair, setConfirmUnpair] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [busyAction, setBusyAction] = useState<'feed5' | 'feed20' | 'test' | null>(null);
+  const [busyAction, setBusyAction] = useState<'feed5' | 'feed20' | 'test' | 'calibrate' | 'nextLabel' | null>(null);
   const [showPwaHint, setShowPwaHint] = useState(false);
   const [macSaved, setMacSaved] = useState(false);
 
@@ -143,6 +151,30 @@ export function SettingsModal({
       onNotify('Тестовий чек надруковано');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Помилка тестового друку');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleCalibrate = async () => {
+    setBusyAction('calibrate');
+    try {
+      await calibrateLabels();
+      onNotify('Етикетки відкалібровано');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Помилка калібрування');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleNextLabel = async () => {
+    setBusyAction('nextLabel');
+    try {
+      await feedToNextLabel();
+      onNotify('Протягнуто до наступної етикетки');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Помилка протяжки етикетки');
     } finally {
       setBusyAction(null);
     }
@@ -231,7 +263,7 @@ export function SettingsModal({
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <p className="text-sm font-bold">{savedPrinter?.name || 'MXW01'}</p>
+                  <p className="text-sm font-bold">{savedPrinter?.name || 'Принтер'}</p>
                   <p className="font-mono-num text-xs" style={{ color: 'var(--ink-secondary)' }}>
                     {savedPrinter?.mac || DEFAULT_KNOWN_MAC}
                     {status?.firmwareVersion ? ` · FW ${status.firmwareVersion}` : ''}
@@ -452,8 +484,74 @@ export function SettingsModal({
             </div>
             {!isConnected && (
               <p className="text-[11px]" style={{ color: 'var(--ink-secondary)' }}>
-                Підключіть MXW01 або увімкніть демо-режим для протяжки та тесту.
+                Підключіть принтер або увімкніть демо-режим для протяжки та тесту.
               </p>
+            )}
+          </section>
+
+          {/* Paper Type (Continuous vs Gap Labels) */}
+          <section className="space-y-2.5">
+            <h3 className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--ink-secondary)' }}>
+              Тип паперу
+            </h3>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => onUpdateDefaults({ paperType: 'continuous' })}
+                className="rounded-xl border px-3 py-2 text-left text-xs"
+                style={{
+                  backgroundColor: paperType === 'continuous' ? 'var(--accent-soft)' : 'var(--elevated)',
+                  borderColor: paperType === 'continuous' ? 'var(--accent)' : 'var(--border)',
+                  color: paperType === 'continuous' ? 'var(--accent)' : 'var(--ink)',
+                }}
+              >
+                <p className="font-bold">Неперервний</p>
+                <p className="text-[11px] opacity-80">Без пробілів (за замовч.)</p>
+              </button>
+              <button
+                type="button"
+                onClick={() => onUpdateDefaults({ paperType: 'labels' })}
+                className="rounded-xl border px-3 py-2 text-left text-xs"
+                style={{
+                  backgroundColor: paperType === 'labels' ? 'var(--accent-soft)' : 'var(--elevated)',
+                  borderColor: paperType === 'labels' ? 'var(--accent)' : 'var(--border)',
+                  color: paperType === 'labels' ? 'var(--accent)' : 'var(--ink)',
+                }}
+              >
+                <p className="font-bold">Етикетки</p>
+                <p className="text-[11px] opacity-80">З пробілами (датчик)</p>
+              </button>
+            </div>
+
+            {paperType === 'labels' && (
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={handleCalibrate}
+                  disabled={!isConnected || isBusy}
+                  className="flex h-9 items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold disabled:opacity-45"
+                  style={{
+                    backgroundColor: 'var(--surface)',
+                    borderColor: 'var(--border-strong)',
+                  }}
+                >
+                  {busyAction === 'calibrate' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  Калібрувати етикетку
+                </button>
+                <button
+                  type="button"
+                  onClick={handleNextLabel}
+                  disabled={!isConnected || isBusy}
+                  className="flex h-9 items-center justify-center gap-1.5 rounded-xl border text-xs font-medium disabled:opacity-45"
+                  style={{
+                    backgroundColor: 'var(--elevated)',
+                    borderColor: 'var(--border)',
+                  }}
+                >
+                  {busyAction === 'nextLabel' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  Наступна етикетка
+                </button>
+              </div>
             )}
           </section>
 
@@ -508,8 +606,8 @@ export function SettingsModal({
                   color: defaultMode === 'fast' ? 'var(--accent)' : 'var(--ink)',
                 }}
               >
-                <p className="font-bold">Швидкий (1bpp)</p>
-                <p className="text-[11px] opacity-80">Текст, чеки, тудушки</p>
+                <p className="font-bold">High Speed (1bpp)</p>
+                <p className="text-[11px] opacity-80">Дефолт · як у FunPrint</p>
               </button>
               <button
                 type="button"
@@ -528,53 +626,72 @@ export function SettingsModal({
 
             <div className="space-y-2 rounded-xl border p-3" style={{ backgroundColor: 'var(--bg)', borderColor: 'var(--border)' }}>
               <div className="flex items-center justify-between text-xs">
-                <span style={{ color: 'var(--ink-secondary)' }}>Щільність Швидкий (1bpp)</span>
+                <span style={{ color: 'var(--ink-secondary)' }}>Концентрація High Speed</span>
                 <span className="font-mono-num font-bold">{defaultFastIntensity}%</span>
               </div>
-              <div className="flex gap-1.5">
-                {[70, 88, 98, 100].map((v) => (
+              <div className="grid grid-cols-4 gap-1">
+                {CONCENTRATION_PRESETS.map((p) => (
                   <button
-                    key={v}
+                    key={p.value}
                     type="button"
-                    onClick={() => onUpdateDefaults({ defaultFastIntensity: v })}
-                    className="font-mono-num flex-1 rounded-lg border py-1.5 text-xs font-semibold"
+                    onClick={() => onUpdateDefaults({ defaultFastIntensity: p.value })}
+                    className="rounded-lg border py-1.5 text-center"
                     style={{
-                      backgroundColor: defaultFastIntensity === v ? 'var(--ink)' : 'var(--surface)',
-                      borderColor: defaultFastIntensity === v ? 'var(--ink)' : 'var(--border)',
-                      color: defaultFastIntensity === v ? 'var(--surface)' : 'var(--ink)',
+                      backgroundColor: defaultFastIntensity === p.value ? 'var(--ink)' : 'var(--surface)',
+                      borderColor: defaultFastIntensity === p.value ? 'var(--ink)' : 'var(--border)',
+                      color: defaultFastIntensity === p.value ? 'var(--surface)' : 'var(--ink)',
                     }}
                   >
-                    {v}%
+                    <span className="block text-[9px] font-semibold leading-tight">{p.label}</span>
+                    <span className="font-mono-num block text-[10px] opacity-85">{p.pct}</span>
                   </button>
                 ))}
               </div>
 
               <div className="mt-2 flex items-center justify-between pt-1 text-xs">
-                <span style={{ color: 'var(--ink-secondary)' }}>Щільність HD (4bpp)</span>
+                <span style={{ color: 'var(--ink-secondary)' }}>Концентрація HD</span>
                 <span className="font-mono-num font-bold">{defaultHdIntensity}%</span>
               </div>
-              <div className="flex gap-1.5">
-                {[88, 98, 100].map((v) => (
+              <div className="grid grid-cols-4 gap-1">
+                {CONCENTRATION_PRESETS.map((p) => (
                   <button
-                    key={v}
+                    key={p.value}
                     type="button"
-                    onClick={() => onUpdateDefaults({ defaultHdIntensity: v })}
-                    className="font-mono-num flex-1 rounded-lg border py-1.5 text-xs font-semibold"
+                    onClick={() => onUpdateDefaults({ defaultHdIntensity: p.value })}
+                    className="rounded-lg border py-1.5 text-center"
                     style={{
-                      backgroundColor: defaultHdIntensity === v ? 'var(--ink)' : 'var(--surface)',
-                      borderColor: defaultHdIntensity === v ? 'var(--ink)' : 'var(--border)',
-                      color: defaultHdIntensity === v ? 'var(--surface)' : 'var(--ink)',
+                      backgroundColor: defaultHdIntensity === p.value ? 'var(--ink)' : 'var(--surface)',
+                      borderColor: defaultHdIntensity === p.value ? 'var(--ink)' : 'var(--border)',
+                      color: defaultHdIntensity === p.value ? 'var(--surface)' : 'var(--ink)',
                     }}
                   >
-                    {v}%{v === 100 ? ' ✓' : ''}
+                    <span className="block text-[9px] font-semibold leading-tight">{p.label}</span>
+                    <span className="font-mono-num block text-[10px] opacity-85">{p.pct}</span>
                   </button>
                 ))}
               </div>
             </div>
           </section>
 
-          {/* Demo mode & PWA */}
+          {/* Tutorials, Demo mode & PWA */}
           <section className="space-y-2">
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenTutorials();
+              }}
+              className="flex h-11 w-full items-center justify-center gap-2 rounded-xl border text-xs font-semibold"
+              style={{
+                backgroundColor: 'var(--elevated)',
+                borderColor: 'var(--border-strong)',
+                color: 'var(--ink)',
+              }}
+            >
+              <BookOpen className="h-4 w-4" style={{ color: 'var(--accent)' }} />
+              Посібник: заміна паперу та відрив
+            </button>
+
             <button
               type="button"
               onClick={() => {

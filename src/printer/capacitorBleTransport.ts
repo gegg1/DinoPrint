@@ -15,7 +15,8 @@ import {
 } from './protocol';
 import { saveSavedPrinter } from './storage';
 
-const CHUNK_SIZE = 48;
+const DEFAULT_SAFE_CHUNK_SIZE = 20;
+const MAX_CHUNK_SIZE = 48;
 
 function toDataView(bytes: Uint8Array): DataView {
   const copy = new Uint8Array(bytes.byteLength);
@@ -33,6 +34,7 @@ export class CapacitorBleTransport implements PrinterTransport {
 
   private deviceId: string | null = null;
   private connected = false;
+  private chunkSize = DEFAULT_SAFE_CHUNK_SIZE;
   private notificationListeners = new Set<(data: Uint8Array) => void>();
   private disconnectListeners = new Set<() => void>();
 
@@ -49,7 +51,7 @@ export class CapacitorBleTransport implements PrinterTransport {
   }
 
   getPreferredChunkSize(): number {
-    return CHUNK_SIZE;
+    return this.chunkSize;
   }
 
   onNotification(cb: (data: Uint8Array) => void): () => void {
@@ -78,7 +80,7 @@ export class CapacitorBleTransport implements PrinterTransport {
   }
 
   private async setupDeviceConnection(deviceId: string, onStep?: (msg: string) => void): Promise<void> {
-    onStep?.('Підключення до принтера MXW01...');
+    onStep?.('Підключення до принтера...');
     await BleClient.connect(
       deviceId,
       () => {
@@ -89,6 +91,7 @@ export class CapacitorBleTransport implements PrinterTransport {
 
     this.deviceId = deviceId;
     this.connected = true;
+    this.chunkSize = DEFAULT_SAFE_CHUNK_SIZE;
 
     try {
       await BleClient.requestConnectionPriority(
@@ -97,6 +100,20 @@ export class CapacitorBleTransport implements PrinterTransport {
       );
     } catch {
       // Optional optimization; safe to ignore on iOS or unsupported devices
+    }
+
+    // Query negotiated ATT MTU so Android BLE never silently truncates packets
+    try {
+      if (typeof BleClient.getMtu === 'function') {
+        const mtu = await BleClient.getMtu(deviceId);
+        if (typeof mtu === 'number' && mtu > 23) {
+          this.chunkSize = Math.max(DEFAULT_SAFE_CHUNK_SIZE, Math.min(MAX_CHUNK_SIZE, mtu - 3));
+        } else {
+          this.chunkSize = DEFAULT_SAFE_CHUNK_SIZE;
+        }
+      }
+    } catch {
+      this.chunkSize = DEFAULT_SAFE_CHUNK_SIZE;
     }
 
     onStep?.('Налаштування каналу сповіщень...');
@@ -168,7 +185,7 @@ export class CapacitorBleTransport implements PrinterTransport {
       // On iOS/platforms without isLocationEnabled, continue scanning
     }
 
-    onStep?.('Пошук принтера MXW01...');
+    onStep?.('Пошук принтера...');
     let device;
     try {
       device = await BleClient.requestDevice({
@@ -190,7 +207,7 @@ export class CapacitorBleTransport implements PrinterTransport {
           throw new Error('Вибір принтера скасовано.');
         }
         throw new Error(
-          `Не вдалося знайти принтер MXW01. Перевірте, що принтер увімкнено. (${
+          `Не вдалося знайти принтер. Перевірте, що він увімкнений. (${
             fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr)
           })`,
         );
@@ -202,7 +219,7 @@ export class CapacitorBleTransport implements PrinterTransport {
     const printer: SavedPrinter = {
       id: device.deviceId,
       mac: device.deviceId || DEFAULT_KNOWN_MAC,
-      name: device.name || 'MXW01',
+      name: device.name || 'Принтер',
       platform: 'capacitor',
       pairedAt: Date.now(),
     };

@@ -44,17 +44,17 @@ describe('encode1bpp', () => {
     expect(encoded.data[100 * 48]).toBe(0x00);
   });
 
-  it('supports floyd, atkinson, and bayer dithering without throwing', () => {
+  it('supports floyd (serpentine), atkinson, bayer (8x8), and halftone (4x4) dithering without throwing', () => {
     const height = 16;
     const gray = new Uint8Array(PRINTER_WIDTH * height).fill(128);
-    for (const method of ['floyd', 'atkinson', 'bayer'] as const) {
+    for (const method of ['floyd', 'atkinson', 'bayer', 'halftone'] as const) {
       const encoded = encode1bpp(gray, PRINTER_WIDTH, height, method, 0);
       expect(encoded.bytesPerRow).toBe(48);
       expect(encoded.lines).toBe(MIN_PRINT_LINES);
-      // Mid-gray should produce some black dots and some white dots
-      const firstRowBytes = encoded.data.slice(0, 48);
-      const nonZero = firstRowBytes.some((b) => b !== 0);
-      const nonFull = firstRowBytes.some((b) => b !== 0xff);
+      // Mid-gray should produce some black dots and some white dots across the block
+      const blockBytes = encoded.data.slice(0, 48 * 4);
+      const nonZero = blockBytes.some((b) => b !== 0);
+      const nonFull = blockBytes.some((b) => b !== 0xff);
       expect(nonZero && nonFull).toBe(true);
     }
   });

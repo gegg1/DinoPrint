@@ -81,7 +81,7 @@ export class MockPrinterTransport implements PrinterTransport {
   }
 
   async connect(options?: ConnectOptions): Promise<SavedPrinter> {
-    options?.onStep?.('Підключення до віртуального MXW01 (демо)...');
+    options?.onStep?.('Підключення до віртуального принтера (демо)...');
     await new Promise((r) => setTimeout(r, 120));
     this.connected = true;
     this.printerState = 0;
@@ -90,7 +90,7 @@ export class MockPrinterTransport implements PrinterTransport {
     return {
       id: DEFAULT_KNOWN_MAC,
       mac: DEFAULT_KNOWN_MAC,
-      name: 'MXW01 (Demo)',
+      name: 'Принтер (Демо)',
       platform: 'mock',
       pairedAt: Date.now(),
     };
@@ -205,6 +205,11 @@ export class MockPrinterTransport implements PrinterTransport {
 
       case CMD.CALIBRATE_LABEL: {
         setTimeout(() => this.emit(makeCommand(CMD.CALIBRATE_LABEL, new Uint8Array([0x00]))), 20);
+        break;
+      }
+
+      case CMD.COARSE_FEED: {
+        setTimeout(() => this.emit(makeCommand(CMD.COARSE_FEED, new Uint8Array([0x00]))), 20);
         break;
       }
 

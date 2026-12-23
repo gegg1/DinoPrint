@@ -11,9 +11,14 @@ import {
   ChevronUp,
   FlaskConical,
   Loader2,
+  Minus,
+  Plus,
   Printer,
+  RotateCcw,
+  RotateCw,
   ShieldAlert,
   SlidersHorizontal,
+  Smartphone,
   Thermometer,
   X,
   ZoomIn,
@@ -28,6 +33,7 @@ import {
   renderRasterPreview,
 } from '../printer/raster';
 import {
+  CONCENTRATION_PRESETS,
   DEFAULT_FAST_OPTIONS,
   DEFAULT_HD_OPTIONS,
   DOTS_PER_MM,
@@ -35,9 +41,11 @@ import {
   MAX_HEAD_TEMP_C,
   PRINTER_WIDTH,
   type DitherMethod,
+  type PaperType,
   type PreviewRequest,
   type PrintMode,
   type PrintOptions,
+  type PrintOrientation,
 } from '../types';
 
 export interface PrintPreviewModalProps {
@@ -46,28 +54,30 @@ export interface PrintPreviewModalProps {
   defaultMode: PrintMode;
   defaultFastIntensity: number;
   defaultHdIntensity: number;
+  paperType: PaperType;
   onOpenConnect: () => void;
 }
 
-const FAST_PRESETS = [
-  { value: 70, label: '70%', hint: 'економ' },
-  { value: 88, label: '88%', hint: 'стандарт' },
-  { value: 98, label: '98%', hint: 'темний' },
-  { value: 100, label: '100%', hint: 'макс.' },
-];
-
-const HD_PRESETS = [
-  { value: 88, label: '88%', hint: 'середній' },
-  { value: 98, label: '98%', hint: 'насичений' },
-  { value: 100, label: '100%', hint: 'макс. ✓' },
-];
-
 const DITHER_METHODS: { id: DitherMethod; label: string }[] = [
-  { id: 'floyd', label: 'Floyd-Steinberg' },
+  { id: 'floyd', label: 'Floyd (FunPrint)' },
+  { id: 'bayer', label: 'Bayer 8×8' },
+  { id: 'halftone', label: 'Точки' },
   { id: 'atkinson', label: 'Atkinson' },
-  { id: 'bayer', label: 'Bayer' },
   { id: 'threshold', label: 'Поріг' },
 ];
+
+const ORIENTATIONS: { id: PrintOrientation; label: string; Icon: typeof Smartphone }[] = [
+  { id: 'portrait', label: 'Звичайно', Icon: Smartphone },
+  { id: 'landscape', label: 'Горизонт. 90°', Icon: RotateCw },
+  { id: 'portrait_180', label: '180°', Icon: RotateCcw },
+];
+
+const HD_MAX_COPIES = 5;
+const FAST_MAX_COPIES = 20;
+
+function waitMs(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
 
 function getBatteryColor(pct: number) {
   if (pct < 15) return { color: 'var(--danger)', bg: 'var(--danger-soft)', Icon: BatteryLow };
@@ -79,7 +89,8 @@ function buildInitialOptions(
   request: PreviewRequest,
   defaultMode: PrintMode,
   defaultFastIntensity: number,
-  defaultHdIntensity: number
+  defaultHdIntensity: number,
+  paperType: PaperType
 ): PrintOptions {
   const mode: PrintMode = request.suggestedMode ?? defaultMode;
   if (mode === 'hd') {
@@ -87,14 +98,14 @@ function buildInitialOptions(
       ...DEFAULT_HD_OPTIONS,
       mode: 'hd',
       intensity: defaultHdIntensity,
-      gamma: 1.15,
+      paperType,
     };
   }
   return {
     ...DEFAULT_FAST_OPTIONS,
     mode: 'fast',
     intensity: defaultFastIntensity,
-    gamma: 1.0,
+    paperType,
   };
 }
 
@@ -104,6 +115,7 @@ export function PrintPreviewModal({
   defaultMode,
   defaultFastIntensity,
   defaultHdIntensity,
+  paperType,
   onOpenConnect,
 }: PrintPreviewModalProps) {
   const {
@@ -121,17 +133,21 @@ export function PrintPreviewModal({
 
   const [options, setOptions] = useState<PrintOptions>(() =>
     request
-      ? buildInitialOptions(request, defaultMode, defaultFastIntensity, defaultHdIntensity)
-      : DEFAULT_FAST_OPTIONS
+      ? buildInitialOptions(request, defaultMode, defaultFastIntensity, defaultHdIntensity, paperType)
+      : { ...DEFAULT_FAST_OPTIONS, paperType }
   );
   const [sourceImg, setSourceImg] = useState<HTMLImageElement | null>(null);
   const [zoomed, setZoomed] = useState(false);
   const [showFineTune, setShowFineTune] = useState(false);
-  const [showBoost, setShowBoost] = useState(false);
-  const [boostConfirmed, setBoostConfirmed] = useState(false);
+  const [copies, setCopies] = useState(1);
+  const [copiesWarning, setCopiesWarning] = useState<string | null>(null);
+  const [isMultiRunning, setIsMultiRunning] = useState(false);
+  const [currentCopy, setCurrentCopy] = useState(0);
+  const [cooldownLeft, setCooldownLeft] = useState(0);
   const [localError, setLocalError] = useState<string | null>(null);
 
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const cancelMultiRef = useRef(false);
 
   // Reset options when opening a new preview request
   useEffect(() => {
@@ -139,12 +155,18 @@ export function PrintPreviewModal({
       setSourceImg(null);
       return;
     }
-    setOptions(buildInitialOptions(request, defaultMode, defaultFastIntensity, defaultHdIntensity));
+    setOptions(
+      buildInitialOptions(request, defaultMode, defaultFastIntensity, defaultHdIntensity, paperType)
+    );
     setShowFineTune(false);
-    setShowBoost(false);
-    setBoostConfirmed(false);
     setZoomed(false);
+    setCopies(1);
+    setCopiesWarning(null);
+    setIsMultiRunning(false);
+    setCurrentCopy(0);
+    setCooldownLeft(0);
     setLocalError(null);
+    cancelMultiRef.current = false;
     clearError();
 
     const img = new Image();
@@ -152,17 +174,18 @@ export function PrintPreviewModal({
     img.onload = () => setSourceImg(img);
     img.onerror = () => setLocalError('Не вдалося завантажити зображення для прев’ю.');
     img.src = request.dataUrl;
-  }, [request, defaultMode, defaultFastIntensity, defaultHdIntensity, clearError]);
+  }, [request, defaultMode, defaultFastIntensity, defaultHdIntensity, paperType, clearError]);
 
   // Compute actual thermal raster output & preview stats
   const rasterInfo = useMemo(() => {
     if (!sourceImg) return null;
     try {
+      const effectiveTailMm = options.paperType === 'labels' ? 0 : options.feedTailMm;
       const { gray, width, height } = preprocessCanvasToGray(sourceImg, options);
       const encoded =
         options.mode === 'hd'
-          ? encode4bpp(gray, width, height, true, options.feedTailMm)
-          : encode1bpp(gray, width, height, options.dither, options.feedTailMm);
+          ? encode4bpp(gray, width, height, true, effectiveTailMm)
+          : encode1bpp(gray, width, height, options.dither, effectiveTailMm);
       const imageData = renderRasterPreview(
         encoded.data,
         width,
@@ -197,10 +220,11 @@ export function PrintPreviewModal({
   if (!request) return null;
 
   const isConnected = connectionState === 'connected';
-  const isPrinting = connectionState === 'printing';
+  const isPrinting = connectionState === 'printing' || isMultiRunning;
   const batteryPct = status?.batteryPct ?? null;
   const batteryTone = batteryPct !== null ? getBatteryColor(batteryPct) : null;
   const BatteryIcon = batteryTone?.Icon ?? Battery;
+  const maxCopies = options.mode === 'hd' ? HD_MAX_COPIES : FAST_MAX_COPIES;
 
   const showLowBatteryBanner =
     (isConnected || isPrinting) &&
@@ -211,28 +235,114 @@ export function PrintPreviewModal({
     (isConnected || isPrinting) && status !== null && !status.paperLoaded;
 
   const switchMode = (nextMode: PrintMode) => {
+    setCopiesWarning(null);
+    if (nextMode === 'hd' && copies > HD_MAX_COPIES) {
+      setCopies(HD_MAX_COPIES);
+      setCopiesWarning(`У режимі HD обмежено до ${HD_MAX_COPIES} копій підряд, щоб не перегріти головку.`);
+    }
     setOptions((prev) => {
       if (prev.mode === nextMode) return prev;
+      if (nextMode === 'hd') {
+        return {
+          ...prev,
+          mode: 'hd',
+          intensity: defaultHdIntensity,
+          gamma: DEFAULT_HD_OPTIONS.gamma,
+          contrast: DEFAULT_HD_OPTIONS.contrast,
+          sharpen: DEFAULT_HD_OPTIONS.sharpen,
+        };
+      }
       return {
         ...prev,
-        mode: nextMode,
-        intensity: nextMode === 'hd' ? defaultHdIntensity : defaultFastIntensity,
-        gamma: nextMode === 'hd' ? 1.15 : 1.0,
+        mode: 'fast',
+        intensity: defaultFastIntensity,
+        gamma: DEFAULT_FAST_OPTIONS.gamma,
+        contrast: DEFAULT_FAST_OPTIONS.contrast,
+        sharpen: DEFAULT_FAST_OPTIONS.sharpen,
       };
     });
-    if (nextMode !== 'hd') {
-      setShowBoost(false);
+  };
+
+  const adjustCopies = (delta: number) => {
+    const next = copies + delta;
+    if (next < 1) return;
+    if (next > maxCopies) {
+      setCopiesWarning(
+        options.mode === 'hd'
+          ? `У режимі HD максимум ${HD_MAX_COPIES} копій підряд — термоголовка може перегрітися.`
+          : `Максимум ${FAST_MAX_COPIES} копій за один запуск.`
+      );
+      return;
     }
+    setCopiesWarning(null);
+    setCopies(next);
+  };
+
+  const handleCancel = async () => {
+    cancelMultiRef.current = true;
+    setCooldownLeft(0);
+    await cancelPrint();
   };
 
   const handlePrint = async () => {
     if (!request) return;
     setLocalError(null);
+    setCopiesWarning(null);
     clearError();
+    cancelMultiRef.current = false;
+
+    const total = Math.max(1, copies);
+    const effectiveOptions: PrintOptions = {
+      ...options,
+      feedTailMm:
+        options.paperType === 'labels'
+          ? 0
+          : total > 1
+            ? Math.max(4, options.feedTailMm)
+            : options.feedTailMm,
+    };
+
+    if (total === 1) {
+      try {
+        await printDataUrl(request.dataUrl, effectiveOptions);
+      } catch (err) {
+        setLocalError(err instanceof Error ? err.message : 'Помилка друку');
+      }
+      return;
+    }
+
+    setIsMultiRunning(true);
     try {
-      await printDataUrl(request.dataUrl, options);
+      for (let i = 1; i <= total; i++) {
+        if (cancelMultiRef.current) break;
+
+        if (status && status.headTempC > MAX_HEAD_TEMP_C) {
+          setLocalError(
+            `Зупинено на копії ${i}: термоголовка нагрілась до ${status.headTempC}°C (макс. ${MAX_HEAD_TEMP_C}°C).`
+          );
+          break;
+        }
+
+        setCurrentCopy(i);
+        await printDataUrl(request.dataUrl, effectiveOptions);
+
+        if (cancelMultiRef.current) break;
+
+        if (i < total && options.mode === 'hd') {
+          for (let sec = 2; sec > 0; sec--) {
+            if (cancelMultiRef.current) break;
+            setCooldownLeft(sec);
+            await waitMs(1000);
+          }
+          setCooldownLeft(0);
+        }
+      }
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : 'Помилка друку');
+    } finally {
+      setIsMultiRunning(false);
+      setCooldownLeft(0);
+      setCurrentCopy(0);
     }
   };
 
@@ -244,7 +354,7 @@ export function PrintPreviewModal({
   };
 
   const activeError = localError || lastError;
-  const isDone = progress?.phase === 'done';
+  const isDone = !isMultiRunning && progress?.phase === 'done';
   const isCancelled = progress?.phase === 'cancelled';
 
   return (
@@ -311,12 +421,11 @@ export function PrintPreviewModal({
           </div>
         </div>
 
-        {/* Main body: split on desktop, stacked on mobile */}
-        <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden md:grid-cols-[1fr_340px]">
+        {/* Main body */}
+        <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden md:grid-cols-[1fr_350px]">
           {/* Paper preview viewport */}
-          <div className="dino-scroll workspace-grid flex min-h-[220px] flex-col items-center overflow-y-auto px-4 py-6 sm:py-8">
-            {/* Badges row */}
-            <div className="mb-4 flex flex-wrap items-center justify-center gap-2">
+          <div className="dino-scroll workspace-grid flex min-h-[210px] flex-col items-center overflow-y-auto px-4 py-6 sm:py-8">
+            <div className="mb-4 flex flex-wrap items-center justify-center gap-1.5">
               <span
                 className="font-mono-num rounded-full border px-2.5 py-0.5 text-[11px] font-semibold"
                 style={{
@@ -335,7 +444,17 @@ export function PrintPreviewModal({
                   color: 'var(--ink)',
                 }}
               >
-                {options.mode === 'hd' ? 'HD 4bpp · 16 відтінків' : 'Швидкий 1bpp'}
+                {options.mode === 'hd' ? 'HD 4bpp' : 'High Speed'}
+              </span>
+              <span
+                className="rounded-full border px-2.5 py-0.5 text-[11px] font-medium"
+                style={{
+                  backgroundColor: 'var(--surface)',
+                  borderColor: 'var(--border)',
+                  color: 'var(--ink-secondary)',
+                }}
+              >
+                {options.paperType === 'labels' ? 'Етикетки' : 'Неперервний'}
               </span>
               {rasterInfo && (
                 <span
@@ -346,12 +465,11 @@ export function PrintPreviewModal({
                     color: 'var(--ink-secondary)',
                   }}
                 >
-                  ~{rasterInfo.estSeconds} с · {rasterInfo.lines} ліній
+                  ~{Math.round(rasterInfo.estSeconds * copies * 10) / 10} с
                 </span>
               )}
             </div>
 
-            {/* Serrated thermal paper strip */}
             <div
               className="thermal-paper thermal-paper-serrated transition-transform duration-150"
               style={{
@@ -406,8 +524,8 @@ export function PrintPreviewModal({
                 <span>
                   {isConnected || isPrinting
                     ? demoMode
-                      ? 'Демо MXW01'
-                      : 'MXW01 онлайн'
+                      ? 'Демо'
+                      : 'Принтер онлайн'
                     : 'Не підключено'}
                 </span>
               </div>
@@ -420,7 +538,7 @@ export function PrintPreviewModal({
                       backgroundColor: batteryTone?.bg ?? 'var(--surface)',
                       color: batteryTone?.color ?? 'var(--ink)',
                     }}
-                    title="Заряд акумулятора (0xAB)"
+                    title="Заряд акумулятора"
                   >
                     <BatteryIcon className="h-3.5 w-3.5" />
                     {batteryPct !== null ? `${batteryPct}%` : '—'}
@@ -448,13 +566,6 @@ export function PrintPreviewModal({
               )}
             </div>
 
-            {status?.firmwareVersion && (isConnected || isPrinting) && (
-              <p className="font-mono-num -mt-2 px-1 text-[10px]" style={{ color: 'var(--ink-secondary)' }}>
-                Прошивка MXW01: {status.firmwareVersion}
-              </p>
-            )}
-
-            {/* Safety Warning Banners */}
             {showLowBatteryBanner && (
               <div
                 className="flex items-start gap-2 rounded-xl border px-3 py-2 text-xs leading-snug"
@@ -498,225 +609,186 @@ export function PrintPreviewModal({
                 }}
               >
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>Немає паперу в принтері MXW01. Вставте рулон та закрийте кришку.</span>
+                <span>Немає паперу в принтері. Вставте рулон та закрийте кришку.</span>
               </div>
             )}
 
             {/* Mode switcher */}
-            <div className="space-y-2">
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => switchMode('fast')}
-                  disabled={isPrinting}
-                  className="rounded-xl border px-3 py-2 text-left transition-colors disabled:opacity-60"
-                  style={{
-                    backgroundColor: options.mode === 'fast' ? 'var(--accent-soft)' : 'var(--elevated)',
-                    borderColor: options.mode === 'fast' ? 'var(--accent)' : 'var(--border)',
-                    color: options.mode === 'fast' ? 'var(--accent)' : 'var(--ink)',
-                  }}
-                >
-                  <p className="text-xs font-bold">Швидкий (1bpp)</p>
-                  <p className="text-[10px] opacity-80">Текст, стікери, чеки</p>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => switchMode('hd')}
-                  disabled={isPrinting}
-                  className="rounded-xl border px-3 py-2 text-left transition-colors disabled:opacity-60"
-                  style={{
-                    backgroundColor: options.mode === 'hd' ? 'var(--accent-soft)' : 'var(--elevated)',
-                    borderColor: options.mode === 'hd' ? 'var(--accent)' : 'var(--border)',
-                    color: options.mode === 'hd' ? 'var(--accent)' : 'var(--ink)',
-                  }}
-                >
-                  <p className="text-xs font-bold">HD (4bpp)</p>
-                  <p className="text-[10px] opacity-80">Фото, 16 відтінків</p>
-                </button>
-              </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => switchMode('fast')}
+                disabled={isPrinting}
+                className="rounded-xl border px-3 py-2 text-left transition-colors disabled:opacity-60"
+                style={{
+                  backgroundColor: options.mode === 'fast' ? 'var(--accent-soft)' : 'var(--elevated)',
+                  borderColor: options.mode === 'fast' ? 'var(--accent)' : 'var(--border)',
+                  color: options.mode === 'fast' ? 'var(--accent)' : 'var(--ink)',
+                }}
+              >
+                <p className="text-xs font-bold">High Speed</p>
+                <p className="text-[10px] opacity-80">Як у FunPrint · відтінки</p>
+              </button>
+              <button
+                type="button"
+                onClick={() => switchMode('hd')}
+                disabled={isPrinting}
+                className="rounded-xl border px-3 py-2 text-left transition-colors disabled:opacity-60"
+                style={{
+                  backgroundColor: options.mode === 'hd' ? 'var(--accent-soft)' : 'var(--elevated)',
+                  borderColor: options.mode === 'hd' ? 'var(--accent)' : 'var(--border)',
+                  color: options.mode === 'hd' ? 'var(--accent)' : 'var(--ink)',
+                }}
+              >
+                <p className="text-xs font-bold">HD (4bpp)</p>
+                <p className="text-[10px] opacity-80">16 відтінків · до 5 фото</p>
+              </button>
             </div>
 
-            {/* Intensity presets */}
+            {/* FunPrint Concentration presets (4 exact levels) */}
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold">Щільність нагріву</span>
+                <span className="font-semibold">Концентрація</span>
                 <span className="font-mono-num font-bold" style={{ color: 'var(--accent)' }}>
                   {options.intensity}%
                 </span>
               </div>
 
-              {options.mode === 'fast' ? (
-                <>
-                  <div className="grid grid-cols-4 gap-1.5">
-                    {FAST_PRESETS.map((p) => {
-                      const active = options.intensity === p.value;
-                      return (
-                        <button
-                          key={p.value}
-                          type="button"
-                          onClick={() => setOptions((o) => ({ ...o, intensity: p.value }))}
-                          disabled={isPrinting}
-                          className="rounded-lg border px-1 py-1.5 text-center transition-colors"
-                          style={{
-                            backgroundColor: active ? 'var(--ink)' : 'var(--elevated)',
-                            borderColor: active ? 'var(--ink)' : 'var(--border)',
-                            color: active ? 'var(--surface)' : 'var(--ink)',
-                          }}
-                        >
-                          <span className="font-mono-num block text-xs font-bold">{p.label}</span>
-                          <span className="block text-[9px] opacity-75">{p.hint}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {/* Dither method pills */}
-                  <div className="pt-1">
-                    <p className="mb-1.5 text-[11px] font-medium" style={{ color: 'var(--ink-secondary)' }}>
-                      Дизеринг (растр)
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {DITHER_METHODS.map((d) => {
-                        const active = options.dither === d.id;
-                        return (
-                          <button
-                            key={d.id}
-                            type="button"
-                            onClick={() => setOptions((o) => ({ ...o, dither: d.id }))}
-                            disabled={isPrinting}
-                            className="rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors"
-                            style={{
-                              backgroundColor: active ? 'var(--accent-soft)' : 'var(--surface)',
-                              borderColor: active ? 'var(--accent)' : 'var(--border)',
-                              color: active ? 'var(--accent)' : 'var(--ink)',
-                            }}
-                          >
-                            {d.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {HD_PRESETS.map((p) => {
-                      const active = options.intensity === p.value;
-                      return (
-                        <button
-                          key={p.value}
-                          type="button"
-                          onClick={() => setOptions((o) => ({ ...o, intensity: p.value }))}
-                          disabled={isPrinting}
-                          className="rounded-lg border px-1.5 py-2 text-center transition-colors"
-                          style={{
-                            backgroundColor: active ? 'var(--ink)' : 'var(--elevated)',
-                            borderColor: active ? 'var(--ink)' : 'var(--border)',
-                            color: active ? 'var(--surface)' : 'var(--ink)',
-                          }}
-                        >
-                          <span className="font-mono-num block text-xs font-bold">{p.label}</span>
-                          <span className="block text-[10px] opacity-75">{p.hint}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {/* Fine slider 60–100% */}
-                  <div className="pt-1">
-                    <input
-                      type="range"
-                      min={60}
-                      max={100}
-                      step={1}
-                      value={Math.min(100, options.intensity)}
-                      onChange={(e) =>
-                        setOptions((o) => ({ ...o, intensity: Number(e.target.value) }))
-                      }
-                      disabled={isPrinting}
-                      className="dino-slider w-full"
-                      aria-label="Тонке налаштування щільності HD"
-                    />
-                    <div className="font-mono-num mt-1 flex justify-between text-[10px]" style={{ color: 'var(--ink-secondary)' }}>
-                      <span>60%</span>
-                      <span>80%</span>
-                      <span>100%</span>
-                    </div>
-                  </div>
-
-                  {/* Guarded expandable Boost 101–105% */}
-                  <div
-                    className="rounded-xl border px-3 py-2"
-                    style={{
-                      backgroundColor: 'var(--bg)',
-                      borderColor: options.intensity > 100 ? 'var(--warning)' : 'var(--border)',
-                    }}
-                  >
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                {CONCENTRATION_PRESETS.map((p) => {
+                  const active = options.intensity === p.value;
+                  return (
                     <button
+                      key={p.value}
                       type="button"
-                      onClick={() => setShowBoost((v) => !v)}
-                      className="flex w-full items-center justify-between text-[11px] font-semibold"
-                      style={{ color: 'var(--warning)' }}
+                      onClick={() => setOptions((o) => ({ ...o, intensity: p.value }))}
+                      disabled={isPrinting}
+                      className="rounded-lg border px-1.5 py-1.5 text-center transition-colors disabled:opacity-60"
+                      style={{
+                        backgroundColor: active ? 'var(--ink)' : 'var(--elevated)',
+                        borderColor: active ? 'var(--ink)' : 'var(--border)',
+                        color: active ? 'var(--surface)' : 'var(--ink)',
+                      }}
                     >
-                      <span className="flex items-center gap-1.5">
-                        <AlertTriangle className="h-3.5 w-3.5" />
-                        Boost (101–105%) — для блідого паперу
-                      </span>
-                      {showBoost ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                      <span className="block truncate text-[10px] font-semibold">{p.label}</span>
+                      <span className="font-mono-num block text-[11px] opacity-80">{p.pct}</span>
                     </button>
+                  );
+                })}
+              </div>
 
-                    {showBoost && (
-                      <div className="mt-2 space-y-2 border-t pt-2" style={{ borderColor: 'var(--border)' }}>
-                        <label className="flex cursor-pointer items-start gap-2 text-[11px] leading-snug" style={{ color: 'var(--ink-secondary)' }}>
-                          <input
-                            type="checkbox"
-                            checked={boostConfirmed}
-                            onChange={(e) => {
-                              setBoostConfirmed(e.target.checked);
-                              if (!e.target.checked && options.intensity > 100) {
-                                setOptions((o) => ({ ...o, intensity: 100 }));
-                              }
-                            }}
-                            className="mt-0.5 accent-[#D9481E]"
-                          />
-                          <span>
-                            Розумію, що нагрів &gt;100% прискорює нагрівання термоголовки MXW01.
-                          </span>
-                        </label>
-                        {boostConfirmed && (
-                          <div className="flex items-center gap-2">
-                            <input
-                              type="range"
-                              min={100}
-                              max={105}
-                              step={1}
-                              value={Math.max(100, options.intensity)}
-                              onChange={(e) =>
-                                setOptions((o) => ({ ...o, intensity: Number(e.target.value) }))
-                              }
-                              disabled={isPrinting}
-                              className="dino-slider flex-1"
-                            />
-                            <span className="font-mono-num w-10 text-right text-xs font-bold" style={{ color: 'var(--warning)' }}>
-                              {options.intensity}%
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    )}
+              {options.mode === 'hd' && options.intensity >= 100 && (
+                <p className="text-[10px] leading-snug" style={{ color: 'var(--warning)' }}>
+                  Максимальний нагрів (100%) — не друкуйте багато фото підряд, щоб берегти головку.
+                </p>
+              )}
+
+              {/* Dither method pills for High Speed */}
+              {options.mode === 'fast' && (
+                <div className="pt-0.5">
+                  <p className="mb-1.5 text-[11px] font-medium" style={{ color: 'var(--ink-secondary)' }}>
+                    Алгоритм растру
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {DITHER_METHODS.map((d) => {
+                      const active = options.dither === d.id;
+                      return (
+                        <button
+                          key={d.id}
+                          type="button"
+                          onClick={() => setOptions((o) => ({ ...o, dither: d.id }))}
+                          disabled={isPrinting}
+                          className="rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors"
+                          style={{
+                            backgroundColor: active ? 'var(--accent-soft)' : 'var(--surface)',
+                            borderColor: active ? 'var(--accent)' : 'var(--border)',
+                            color: active ? 'var(--accent)' : 'var(--ink)',
+                          }}
+                        >
+                          {d.label}
+                        </button>
+                      );
+                    })}
                   </div>
-                </>
+                </div>
               )}
             </div>
+
+            {/* Print Direction */}
+            <div className="space-y-1.5">
+              <span className="block text-xs font-semibold">Напрямок друку</span>
+              <div className="grid grid-cols-3 gap-1.5">
+                {ORIENTATIONS.map(({ id, label, Icon }) => {
+                  const active = options.orientation === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setOptions((o) => ({ ...o, orientation: id }))}
+                      disabled={isPrinting}
+                      className="flex items-center justify-center gap-1 rounded-lg border px-1.5 py-1.5 text-[11px] font-medium transition-colors disabled:opacity-60"
+                      style={{
+                        backgroundColor: active ? 'var(--accent-soft)' : 'var(--elevated)',
+                        borderColor: active ? 'var(--accent)' : 'var(--border)',
+                        color: active ? 'var(--accent)' : 'var(--ink)',
+                      }}
+                    >
+                      <Icon className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">{label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Copies Stepper */}
+            <div
+              className="flex items-center justify-between gap-2 rounded-xl border px-3 py-2"
+              style={{ backgroundColor: 'var(--bg)', borderColor: 'var(--border)' }}
+            >
+              <div>
+                <p className="text-xs font-semibold">Копії підряд</p>
+                <p className="text-[10px]" style={{ color: 'var(--ink-secondary)' }}>
+                  {options.mode === 'hd' ? `Макс. ${HD_MAX_COPIES} у HD` : `До ${FAST_MAX_COPIES} шт.`}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => adjustCopies(-1)}
+                  disabled={isPrinting || copies <= 1}
+                  className="flex h-8 w-8 items-center justify-center rounded-lg border disabled:opacity-40"
+                  style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
+                  aria-label="Менше копій"
+                >
+                  <Minus className="h-3.5 w-3.5" />
+                </button>
+                <span className="font-mono-num min-w-[24px] text-center text-sm font-bold">
+                  {copies}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => adjustCopies(1)}
+                  disabled={isPrinting}
+                  className="flex h-8 w-8 items-center justify-center rounded-lg border disabled:opacity-40"
+                  style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border-strong)' }}
+                  aria-label="Більше копій"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {copiesWarning && (
+              <p className="text-[11px] leading-snug" style={{ color: 'var(--warning)' }}>
+                {copiesWarning}
+              </p>
+            )}
 
             {/* Expandable Fine-Tuning Controls */}
             <div
               className="rounded-xl border"
-              style={{
-                backgroundColor: 'var(--bg)',
-                borderColor: 'var(--border)',
-              }}
+              style={{ backgroundColor: 'var(--bg)', borderColor: 'var(--border)' }}
             >
               <button
                 type="button"
@@ -732,7 +804,6 @@ export function PrintPreviewModal({
 
               {showFineTune && (
                 <div className="space-y-3 border-t px-3 pb-3 pt-2.5 text-xs" style={{ borderColor: 'var(--border)' }}>
-                  {/* Brightness */}
                   <div>
                     <div className="mb-1 flex justify-between">
                       <span style={{ color: 'var(--ink-secondary)' }}>Яскравість</span>
@@ -747,8 +818,6 @@ export function PrintPreviewModal({
                       className="dino-slider w-full"
                     />
                   </div>
-
-                  {/* Contrast */}
                   <div>
                     <div className="mb-1 flex justify-between">
                       <span style={{ color: 'var(--ink-secondary)' }}>Контраст</span>
@@ -763,11 +832,9 @@ export function PrintPreviewModal({
                       className="dino-slider w-full"
                     />
                   </div>
-
-                  {/* Gamma */}
                   <div>
                     <div className="mb-1 flex justify-between">
-                      <span style={{ color: 'var(--ink-secondary)' }}>Гамма {options.mode === 'hd' ? '(авто 1.15)' : ''}</span>
+                      <span style={{ color: 'var(--ink-secondary)' }}>Гамма</span>
                       <span className="font-mono-num font-semibold">{options.gamma.toFixed(2)}</span>
                     </div>
                     <input
@@ -780,8 +847,6 @@ export function PrintPreviewModal({
                       className="dino-slider w-full"
                     />
                   </div>
-
-                  {/* Sharpen */}
                   <div>
                     <div className="mb-1 flex justify-between">
                       <span style={{ color: 'var(--ink-secondary)' }}>Різкість</span>
@@ -796,25 +861,23 @@ export function PrintPreviewModal({
                       className="dino-slider w-full"
                     />
                   </div>
-
-                  {/* Feed tail */}
-                  <div>
-                    <div className="mb-1 flex justify-between">
-                      <span style={{ color: 'var(--ink-secondary)' }}>Протяжка паперу в кінці</span>
-                      <span className="font-mono-num font-semibold">{options.feedTailMm} мм</span>
+                  {options.paperType === 'continuous' && (
+                    <div>
+                      <div className="mb-1 flex justify-between">
+                        <span style={{ color: 'var(--ink-secondary)' }}>Протяжка в кінці</span>
+                        <span className="font-mono-num font-semibold">{options.feedTailMm} мм</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={20}
+                        step={1}
+                        value={options.feedTailMm}
+                        onChange={(e) => setOptions((o) => ({ ...o, feedTailMm: Number(e.target.value) }))}
+                        className="dino-slider w-full"
+                      />
                     </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={20}
-                      step={1}
-                      value={options.feedTailMm}
-                      onChange={(e) => setOptions((o) => ({ ...o, feedTailMm: Number(e.target.value) }))}
-                      className="dino-slider w-full"
-                    />
-                  </div>
-
-                  {/* Invert toggle */}
+                  )}
                   <label className="flex cursor-pointer items-center justify-between pt-0.5">
                     <span style={{ color: 'var(--ink-secondary)' }}>Інверсія (негатив)</span>
                     <input
@@ -828,19 +891,19 @@ export function PrintPreviewModal({
               )}
             </div>
 
-            {/* Print Progress / CRC verification / Errors */}
-            {progress && (
+            {/* Print Progress / CRC verification */}
+            {(progress || cooldownLeft > 0) && (
               <div
                 className="rounded-xl border p-3 text-xs"
                 style={{
                   backgroundColor:
-                    progress.phase === 'error'
+                    progress?.phase === 'error'
                       ? 'var(--danger-soft)'
                       : isDone
                         ? 'var(--success-soft)'
                         : 'var(--elevated)',
                   borderColor:
-                    progress.phase === 'error'
+                    progress?.phase === 'error'
                       ? 'var(--danger)'
                       : isDone
                         ? 'var(--success)'
@@ -851,17 +914,21 @@ export function PrintPreviewModal({
                   <span className="flex items-center gap-1.5">
                     {isDone && <CheckCircle2 className="h-4 w-4" style={{ color: 'var(--success)' }} />}
                     {isPrinting && <Loader2 className="h-3.5 w-3.5 animate-spin" style={{ color: 'var(--accent)' }} />}
-                    {progress.message}
+                    {cooldownLeft > 0
+                      ? `Охолодження головки (${cooldownLeft} с)…`
+                      : isMultiRunning && currentCopy > 0
+                        ? `Копія ${currentCopy} з ${copies}: ${progress?.message ?? 'Друк…'}`
+                        : progress?.message}
                   </span>
-                  <span className="font-mono-num">{Math.round(progress.percent)}%</span>
+                  <span className="font-mono-num">{Math.round(progress?.percent ?? 0)}%</span>
                 </div>
                 <div className="h-2 w-full overflow-hidden rounded-full" style={{ backgroundColor: 'var(--border)' }}>
                   <div
                     className="h-full rounded-full transition-all duration-150"
                     style={{
-                      width: `${Math.max(0, Math.min(100, progress.percent))}%`,
+                      width: `${Math.max(0, Math.min(100, progress?.percent ?? 0))}%`,
                       backgroundColor:
-                        progress.phase === 'error'
+                        progress?.phase === 'error'
                           ? 'var(--danger)'
                           : isDone
                             ? 'var(--success)'
@@ -869,22 +936,24 @@ export function PrintPreviewModal({
                     }}
                   />
                 </div>
-                <div className="font-mono-num mt-1.5 flex items-center justify-between text-[11px]" style={{ color: 'var(--ink-secondary)' }}>
-                  <span>
-                    Рядків: {progress.sentRows} / {progress.totalRows}
-                  </span>
-                  {progress.crcOk === true && (
-                    <span className="font-semibold" style={{ color: 'var(--success)' }}>
-                      CRC ✓ Перевірено
+                {progress && (
+                  <div className="font-mono-num mt-1.5 flex items-center justify-between text-[11px]" style={{ color: 'var(--ink-secondary)' }}>
+                    <span>
+                      Рядків: {progress.sentRows} / {progress.totalRows}
                     </span>
-                  )}
-                  {progress.crcOk === false && (
-                    <span className="font-semibold" style={{ color: 'var(--danger)' }}>
-                      CRC ✕ Помилка
-                    </span>
-                  )}
-                  {isCancelled && <span>Скасовано</span>}
-                </div>
+                    {progress.crcOk === true && (
+                      <span className="font-semibold" style={{ color: 'var(--success)' }}>
+                        CRC ✓ Перевірено
+                      </span>
+                    )}
+                    {progress.crcOk === false && (
+                      <span className="font-semibold" style={{ color: 'var(--danger)' }}>
+                        CRC ✕ Помилка
+                      </span>
+                    )}
+                    {isCancelled && <span>Скасовано</span>}
+                  </div>
+                )}
               </div>
             )}
 
@@ -923,7 +992,7 @@ export function PrintPreviewModal({
                 }}
               >
                 <Bluetooth className="h-4 w-4" />
-                Підключити MXW01
+                Підключити принтер
               </button>
               <button
                 type="button"
@@ -936,13 +1005,13 @@ export function PrintPreviewModal({
                 }}
               >
                 <FlaskConical className="h-4 w-4" style={{ color: 'var(--warning)' }} />
-                Демо-режим
+                Демо
               </button>
             </>
           ) : isPrinting ? (
             <button
               type="button"
-              onClick={() => cancelPrint()}
+              onClick={handleCancel}
               className="flex h-11 w-full items-center justify-center gap-2 rounded-xl border text-sm font-semibold"
               style={{
                 backgroundColor: 'var(--danger-soft)',
@@ -965,7 +1034,8 @@ export function PrintPreviewModal({
               }}
             >
               <Printer className="h-4 w-4" />
-              Друкувати {options.mode === 'hd' ? 'HD (4bpp)' : 'Швидко (1bpp)'} · {options.intensity}%
+              Друкувати {copies > 1 ? `(${copies} шт.) · ` : ''}
+              {options.mode === 'hd' ? 'HD' : 'High Speed'} · {options.intensity}%
             </button>
           )}
         </div>

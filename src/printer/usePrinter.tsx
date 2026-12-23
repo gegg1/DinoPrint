@@ -16,6 +16,8 @@ export interface PrinterContextValue extends PrinterSnapshot {
   ) => Promise<void>;
   cancelPrint: () => Promise<void>;
   feedPaper: (mm?: number) => Promise<void>;
+  calibrateLabels: () => Promise<void>;
+  feedToNextLabel: () => Promise<void>;
   printTestStrip: (mode?: PrintMode) => Promise<void>;
   clearError: () => void;
 }
@@ -74,6 +76,14 @@ export const PrinterProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return printerService.feedPaper(mm);
   }, []);
 
+  const calibrateLabels = useCallback(() => {
+    return printerService.calibrateLabels();
+  }, []);
+
+  const feedToNextLabel = useCallback(() => {
+    return printerService.feedToNextLabel();
+  }, []);
+
   const printTestStrip = useCallback((mode?: PrintMode) => {
     return printerService.printTestStrip(mode);
   }, []);
@@ -95,6 +105,8 @@ export const PrinterProvider: React.FC<{ children: React.ReactNode }> = ({ child
       printCanvas,
       cancelPrint,
       feedPaper,
+      calibrateLabels,
+      feedToNextLabel,
       printTestStrip,
       clearError,
     }),
@@ -110,6 +122,8 @@ export const PrinterProvider: React.FC<{ children: React.ReactNode }> = ({ child
       printCanvas,
       cancelPrint,
       feedPaper,
+      calibrateLabels,
+      feedToNextLabel,
       printTestStrip,
       clearError,
     ],

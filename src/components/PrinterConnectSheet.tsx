@@ -92,7 +92,7 @@ export function PrinterConnectSheet({ open, onClose }: PrinterConnectSheetProps)
       onClick={onClose}
       role="dialog"
       aria-modal="true"
-      aria-label="Підключення MXW01"
+      aria-label="Підключення принтера"
     >
       <div
         className="w-full max-w-md rounded-t-2xl border p-4 shadow-xl safe-bottom sm:rounded-2xl sm:p-5"
@@ -127,7 +127,7 @@ export function PrinterConnectSheet({ open, onClose }: PrinterConnectSheetProps)
               )}
             </div>
             <div>
-              <h2 className="text-[15px] font-bold leading-tight">Принтер MXW01</h2>
+              <h2 className="text-[15px] font-bold leading-tight">Підключення принтера</h2>
               <p className="text-xs" style={{ color: 'var(--ink-secondary)' }}>
                 {isConnected
                   ? demoMode
@@ -167,7 +167,7 @@ export function PrinterConnectSheet({ open, onClose }: PrinterConnectSheetProps)
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <span className="text-sm font-semibold">
-                  {savedPrinter?.name || 'MXW01'}
+                  {savedPrinter?.name || 'Принтер'}
                 </span>
                 {isConnected && (
                   <CheckCircle2 className="h-4 w-4 shrink-0" style={{ color: 'var(--success)' }} />
@@ -281,13 +281,13 @@ export function PrinterConnectSheet({ open, onClose }: PrinterConnectSheetProps)
               </p>
             ) : supportsBluetooth ? (
               <p>
-                Увімкніть принтер MXW01 та Bluetooth на пристрої. У вікні браузера оберіть пристрій
+                Увімкніть принтер та Bluetooth на пристрої. У вікні браузера оберіть пристрій
                 з назвою <strong>MXW01</strong>.
               </p>
             ) : (
               <p>
                 Цей браузер не підтримує Web Bluetooth. Скористайтеся{' '}
-                <strong>Chrome на Android / ПК</strong>, APK-версією DinoPrint або{' '}
+                <strong>Chrome на Android</strong>, APK-версією DinoPrint або{' '}
                 <strong>Демо-принтером</strong> нижче.
               </p>
             )}

@@ -319,7 +319,7 @@ export function PhotoTab({
       title: sourceName,
       dataUrl: previewDataUrl,
       kind: 'photo',
-      suggestedMode: 'hd',
+      suggestedMode: 'fast',
     });
   };
 
@@ -456,7 +456,7 @@ export function PhotoTab({
               style={{ color: 'var(--ink-secondary)' }}
             >
               Автоматичне переведення у 384 px (48 мм) з налаштуванням чіткості,
-              гамми та кадрування під папір MXW01.
+              гамми та кадрування під термопапір 48 мм.
             </p>
 
             <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">

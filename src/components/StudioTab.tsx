@@ -899,21 +899,6 @@ export function StudioTab({
     if (selectedId === id) setSelectedId(null);
   };
 
-  const deletePreviousTextLayer = () => {
-    const lastTextIdx = [...doc.layers].reverse().findIndex((l) => l.type === 'text');
-    if (lastTextIdx >= 0) {
-      const target = doc.layers[doc.layers.length - 1 - lastTextIdx];
-      deleteLayerById(target.id);
-      showFeedback('ok', 'Видалено останній текстовий шар.');
-      return;
-    }
-    if (doc.layers.length > 0) {
-      const last = doc.layers[doc.layers.length - 1];
-      deleteLayerById(last.id);
-      showFeedback('ok', 'Видалено попередній шар.');
-    }
-  };
-
   const deleteLastLayer = () => {
     if (doc.layers.length === 0) return;
     const last = doc.layers[doc.layers.length - 1];
@@ -1063,7 +1048,7 @@ export function StudioTab({
         title: doc.basePhoto ? 'Композиція з фото' : 'Листівка / Нотатка',
         dataUrl,
         kind: 'studio',
-        suggestedMode: doc.basePhoto ? 'hd' : 'fast',
+        suggestedMode: 'fast',
       });
     } catch {
       showFeedback('error', 'Не вдалося згенерувати прев’ю.');
@@ -1261,6 +1246,22 @@ export function StudioTab({
                 {doc.autoHeight ? 'Авто' : 'Фікс'}: {heightMm} мм
               </button>
 
+              {selectedId && (
+                <button
+                  type="button"
+                  onClick={() => deleteLayerById(selectedId)}
+                  className="inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-xs font-semibold"
+                  style={{
+                    backgroundColor: 'var(--danger-soft)',
+                    borderColor: 'var(--danger)',
+                    color: 'var(--danger)',
+                  }}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Видалити</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={handleClearDoc}
@@ -1319,7 +1320,7 @@ export function StudioTab({
                 {interactionMode === 'draw' ? (
                   <>
                     <PenTool className="h-3.5 w-3.5" />
-                    Малюйте пальцем або мишкою прямо по паперу
+                    Малюйте пальцем прямо по паперу
                   </>
                 ) : (
                   <>
@@ -1440,17 +1441,17 @@ export function StudioTab({
                   </button>
                   <button
                     type="button"
-                    disabled={doc.layers.length === 0}
-                    onClick={deletePreviousTextLayer}
+                    disabled={!selectedLayer}
+                    onClick={() => selectedLayer && deleteLayerById(selectedLayer.id)}
                     className="inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold disabled:opacity-40"
                     style={{
-                      backgroundColor: 'var(--elevated)',
-                      borderColor: 'var(--border-strong)',
+                      backgroundColor: selectedLayer ? 'var(--danger-soft)' : 'var(--elevated)',
+                      borderColor: selectedLayer ? 'var(--danger)' : 'var(--border-strong)',
                       color: 'var(--danger)',
                     }}
                   >
                     <Trash2 className="h-3.5 w-3.5" />
-                    Видалити попередній
+                    Видалити
                   </button>
                 </div>
 

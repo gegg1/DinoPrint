@@ -3,6 +3,7 @@ import {
   BatteryLow,
   BatteryMedium,
   BatteryFull,
+  HelpCircle,
   Loader2,
   Moon,
   Printer,
@@ -18,6 +19,7 @@ export interface HeaderProps {
   onToggleTheme: () => void;
   onOpenConnect: () => void;
   onOpenSettings: () => void;
+  onOpenTutorials: () => void;
 }
 
 export function getBatteryTone(pct: number): {
@@ -39,6 +41,7 @@ export function Header({
   onToggleTheme,
   onOpenConnect,
   onOpenSettings,
+  onOpenTutorials,
 }: HeaderProps) {
   const { connectionState, status, progress, demoMode } = usePrinter();
 
@@ -103,7 +106,7 @@ export function Header({
               className="hidden truncate text-[11px] font-medium sm:block"
               style={{ color: 'var(--ink-secondary)' }}
             >
-              MXW01 · 48 мм · 203 dpi
+              48 мм · 203 dpi
             </p>
           </div>
         </div>
@@ -128,7 +131,7 @@ export function Header({
                   : 'var(--border)',
               color: isPrinting ? 'var(--accent)' : 'var(--ink)',
             }}
-            title="Стан підключення принтера MXW01"
+            title="Стан підключення принтера"
           >
             {isConnecting && (
               <>
@@ -152,7 +155,7 @@ export function Header({
                   className="h-2 w-2 shrink-0 rounded-full"
                   style={{ backgroundColor: 'var(--success)' }}
                 />
-                <span className="hidden font-semibold sm:inline">MXW01</span>
+                <span className="hidden font-semibold sm:inline">Принтер</span>
 
                 {batteryPct !== null && batteryTone && (
                   <span
@@ -195,10 +198,26 @@ export function Header({
                   }}
                 />
                 <span className="truncate">
-                  {demoMode ? 'Демо · Підключити' : 'Підключити MXW01'}
+                  {demoMode ? 'Демо' : 'Підключити'}
                 </span>
               </>
             )}
+          </button>
+
+          {/* Tutorials button */}
+          <button
+            type="button"
+            onClick={onOpenTutorials}
+            className="flex h-9 w-9 items-center justify-center rounded-lg border transition-colors"
+            style={{
+              backgroundColor: 'var(--surface)',
+              borderColor: 'var(--border)',
+              color: 'var(--ink)',
+            }}
+            aria-label="Посібник та підказки"
+            title="Посібник: заміна паперу та відрив"
+          >
+            <HelpCircle className="h-4 w-4" />
           </button>
 
           {/* Theme toggle */}

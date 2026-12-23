@@ -128,7 +128,7 @@ export class WebBluetoothTransport implements PrinterTransport {
           const updated: SavedPrinter = {
             id: match.id,
             mac: saved.mac || DEFAULT_KNOWN_MAC,
-            name: match.name || saved.name || 'MXW01',
+            name: match.name || saved.name || 'Принтер',
             platform: 'web',
             pairedAt: saved.pairedAt || Date.now(),
           };
@@ -140,7 +140,7 @@ export class WebBluetoothTransport implements PrinterTransport {
       }
     }
 
-    onStep?.('Оберіть принтер MXW01 у вікні Bluetooth...');
+    onStep?.('Оберіть принтер у вікні Bluetooth...');
     let device: BluetoothDevice;
     try {
       device = await navigator.bluetooth.requestDevice({
@@ -164,7 +164,7 @@ export class WebBluetoothTransport implements PrinterTransport {
     const printer: SavedPrinter = {
       id: device.id,
       mac: saved?.mac || DEFAULT_KNOWN_MAC,
-      name: device.name || 'MXW01',
+      name: device.name || 'Принтер',
       platform: 'web',
       pairedAt: Date.now(),
     };

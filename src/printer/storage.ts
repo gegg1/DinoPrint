@@ -22,7 +22,7 @@ function parseSavedPrinter(raw: string | null | undefined): SavedPrinter | null 
     return {
       id: parsed.id,
       mac: typeof parsed.mac === 'string' && parsed.mac.trim() ? parsed.mac : DEFAULT_KNOWN_MAC,
-      name: typeof parsed.name === 'string' && parsed.name.trim() ? parsed.name : 'MXW01',
+      name: typeof parsed.name === 'string' && parsed.name.trim() ? parsed.name : 'Принтер',
       platform:
         parsed.platform === 'capacitor' || parsed.platform === 'web' || parsed.platform === 'mock'
           ? parsed.platform
@@ -46,14 +46,14 @@ export function normalizeMac(input: string): string {
 
 export function createManualSavedPrinter(
   macInput: string,
-  name: string = 'MXW01',
+  name: string = 'Принтер',
 ): SavedPrinter {
   const mac = normalizeMac(macInput || DEFAULT_KNOWN_MAC);
   const platform: SavedPrinter['platform'] = isNativePlatform() ? 'capacitor' : 'web';
   return {
     id: mac,
     mac,
-    name: name.trim() || 'MXW01',
+    name: name.trim() || 'Принтер',
     platform,
     pairedAt: Date.now(),
   };
