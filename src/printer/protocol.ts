@@ -177,32 +177,36 @@ function mapPrinterState(rawState: number): PrinterStatus['state'] {
 }
 
 /**
- * Parses the 0xA1 status payload.
- * IMPORTANT: checks payload[9] === 7 (paper empty) FIRST before interpreting other flags.
- * payload[3] is raw voltage — never treat it as battery percentage (use 0xAB instead).
+ * Parses the 0xA1 status payload matching official FunPrint (v5x_print.js):
+ * - payload[0] (msg[6]): state (0=idle, 1=printing, 2=feeding, 3=ejecting)
+ * - payload[3] (msg[9]): raw voltage/battery byte (use 0xAB for authoritative battery %)
+ * - payload[4] (msg[10]): headTempC (°C)
+ * - payload[6] (msg[12]): hasError flag (0x00 = normal/OK, 0x01 = error present)
+ * - payload[7] (msg[13]): errorType when hasError === 1 (0x01/0x09 = no_paper, 0x04 = overheat, 0x08 = low_battery)
  */
 export function parseStatusPayload(payload: Uint8Array): ParsedStatus {
   const rawState = payload.length > 0 ? payload[0] : 0;
   const voltageRaw = payload.length > 3 ? payload[3] : 0;
   const headTempC = payload.length > 4 ? payload[4] : 0;
-  const errorFlag = payload.length > 6 ? payload[6] : 0;
-
-  // Check paper empty indicator at byte 9 FIRST
-  const paperEmptyAtByte9 = payload.length > 9 && payload[9] === 7;
-  const paperLoaded = !paperEmptyAtByte9 && errorFlag !== 1 && errorFlag !== 9;
-  const lowBattery = errorFlag === 8;
+  const hasError = payload.length > 6 ? payload[6] : 0;
+  const errorType = payload.length > 7 ? payload[7] : 0;
 
   let errorCode: PrinterErrorCode = 'ok';
-  if (paperEmptyAtByte9) {
-    errorCode = 'no_paper';
-  } else if (errorFlag === 1 || errorFlag === 9) {
-    errorCode = 'no_paper';
-  } else if (errorFlag === 4) {
-    errorCode = 'overheat';
-  } else if (errorFlag === 8) {
-    errorCode = 'low_battery';
-  } else if (errorFlag !== 0) {
-    errorCode = 'unknown';
+  let paperLoaded = true;
+  let lowBattery = false;
+
+  if (hasError === 1) {
+    if (errorType === 1 || errorType === 9) {
+      errorCode = 'no_paper';
+      paperLoaded = false;
+    } else if (errorType === 4) {
+      errorCode = 'overheat';
+    } else if (errorType === 8) {
+      errorCode = 'low_battery';
+      lowBattery = true;
+    } else if (errorType !== 0) {
+      errorCode = 'unknown';
+    }
   }
 
   return {
@@ -210,7 +214,7 @@ export function parseStatusPayload(payload: Uint8Array): ParsedStatus {
     rawState,
     headTempC,
     voltageRaw,
-    errorFlag,
+    errorFlag: hasError === 1 ? errorType : 0,
     errorCode,
     lowBattery,
     paperLoaded,

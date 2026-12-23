@@ -123,44 +123,39 @@ describe('battery command & parsing (0xAB)', () => {
 });
 
 describe('parseStatusPayload (0xA1)', () => {
-  it('checks payload[9] === 7 (no paper) FIRST', () => {
-    const payload = new Uint8Array([0, 0, 0, 84, 30, 0, 8, 0, 0, 7]);
-    const parsed = parseStatusPayload(payload);
-    expect(parsed.paperLoaded).toBe(false);
-    expect(parsed.errorCode).toBe('no_paper');
-    expect(parsed.lowBattery).toBe(true);
-    expect(parsed.voltageRaw).toBe(84);
-    expect(parsed.headTempC).toBe(30);
-  });
-
-  it('maps state, temp °C, overheat (4), and low battery (8)', () => {
-    const idleOk = parseStatusPayload(new Uint8Array([0, 0, 0, 72, 29, 0, 0, 0, 0, 0]));
+  it('parses normal OK status and ignores non-error trailing bytes (official FunPrint layout)', () => {
+    const idleOk = parseStatusPayload(new Uint8Array([0, 0, 0, 72, 29, 0, 0, 0, 0, 7]));
     expect(idleOk.state).toBe('idle');
     expect(idleOk.paperLoaded).toBe(true);
     expect(idleOk.errorCode).toBe('ok');
     expect(idleOk.lowBattery).toBe(false);
+    expect(idleOk.voltageRaw).toBe(72);
+    expect(idleOk.headTempC).toBe(29);
+  });
 
-    const overheat = parseStatusPayload(new Uint8Array([1, 0, 0, 70, 49, 0, 4, 0, 0, 0]));
+  it('maps errorFlag=1 + errorType (payload[7]): no_paper (1/9), overheat (4), low_battery (8)', () => {
+    const noPaper1 = parseStatusPayload(new Uint8Array([0, 0, 0, 84, 30, 0, 1, 1, 0, 0]));
+    expect(noPaper1.paperLoaded).toBe(false);
+    expect(noPaper1.errorCode).toBe('no_paper');
+
+    const noPaper9 = parseStatusPayload(new Uint8Array([0, 0, 0, 84, 30, 0, 1, 9, 0, 0]));
+    expect(noPaper9.paperLoaded).toBe(false);
+    expect(noPaper9.errorCode).toBe('no_paper');
+
+    const overheat = parseStatusPayload(new Uint8Array([1, 0, 0, 70, 56, 0, 1, 4, 0, 0]));
     expect(overheat.state).toBe('printing');
-    expect(overheat.headTempC).toBe(49);
+    expect(overheat.headTempC).toBe(56);
+    expect(overheat.paperLoaded).toBe(true);
     expect(overheat.errorCode).toBe('overheat');
 
-    const lowBat = parseStatusPayload(new Uint8Array([2, 0, 0, 61, 31, 0, 8, 0, 0, 0]));
+    const lowBat = parseStatusPayload(new Uint8Array([2, 0, 0, 61, 31, 0, 1, 8, 0, 0]));
     expect(lowBat.state).toBe('feeding');
+    expect(lowBat.paperLoaded).toBe(true);
     expect(lowBat.lowBattery).toBe(true);
     expect(lowBat.errorCode).toBe('low_battery');
 
     const ejecting = parseStatusPayload(new Uint8Array([3, 0, 0, 65, 32, 0, 0, 0, 0, 0]));
     expect(ejecting.state).toBe('ejecting');
-  });
-
-  it('treats errorFlag 1 or 9 as no_paper', () => {
-    expect(parseStatusPayload(new Uint8Array([0, 0, 0, 0, 28, 0, 1, 0, 0, 0])).errorCode).toBe(
-      'no_paper',
-    );
-    expect(parseStatusPayload(new Uint8Array([0, 0, 0, 0, 28, 0, 9, 0, 0, 0])).paperLoaded).toBe(
-      false,
-    );
   });
 });
 
