@@ -163,16 +163,20 @@ export function DownloadPage({
         </div>
       </div>
 
-      {/* Bottom web version link */}
-      <div className="mx-auto w-full max-w-sm pt-4 text-center">
+      {/* Bottom web version button */}
+      <div className="mx-auto w-full max-w-sm pt-4">
         <button
           type="button"
           onClick={onOpenWebVersion}
-          className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium underline-offset-4 transition-colors hover:underline"
-          style={{ color: 'var(--ink-secondary)' }}
+          className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl border text-sm font-semibold shadow-sm transition-colors active:opacity-90"
+          style={{
+            backgroundColor: 'var(--surface)',
+            borderColor: 'var(--border-strong)',
+            color: 'var(--ink)',
+          }}
         >
-          <Globe className="h-3.5 w-3.5" />
-          Веб-версія
+          <Globe className="h-4 w-4" style={{ color: 'var(--accent)' }} />
+          Відкрити веб-версію
         </button>
       </div>
     </div>
