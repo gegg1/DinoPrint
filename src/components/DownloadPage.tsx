@@ -115,6 +115,20 @@ export function DownloadPage({
 
           <button
             type="button"
+            onClick={onOpenWebVersion}
+            className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl border text-sm font-semibold shadow-sm transition-colors active:opacity-90"
+            style={{
+              backgroundColor: 'var(--surface)',
+              borderColor: 'var(--border-strong)',
+              color: 'var(--ink)',
+            }}
+          >
+            <Globe className="h-4 w-4" style={{ color: 'var(--accent)' }} />
+            Відкрити веб-версію
+          </button>
+
+          <button
+            type="button"
             onClick={onOpenTutorials}
             className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl border text-sm font-semibold transition-colors"
             style={{
@@ -170,23 +184,6 @@ export function DownloadPage({
             також там убогий переклад. Якщо раптом треба — вона, звісно, теж працює.
           </div>
         </div>
-      </div>
-
-      {/* Bottom web version button */}
-      <div className="mx-auto w-full max-w-sm pt-4">
-        <button
-          type="button"
-          onClick={onOpenWebVersion}
-          className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl border text-sm font-semibold shadow-sm transition-colors active:opacity-90"
-          style={{
-            backgroundColor: 'var(--surface)',
-            borderColor: 'var(--border-strong)',
-            color: 'var(--ink)',
-          }}
-        >
-          <Globe className="h-4 w-4" style={{ color: 'var(--accent)' }} />
-          Відкрити веб-версію
-        </button>
       </div>
     </div>
   );
