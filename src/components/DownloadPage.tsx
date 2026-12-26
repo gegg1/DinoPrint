@@ -156,9 +156,18 @@ export function DownloadPage({
               color: 'var(--ink-secondary)',
             }}
           >
-            Стокова прога теж є — <strong style={{ color: 'var(--ink)' }}>FunPrint</strong>, але
-            китайці нарішали какіша: у ній немає покращених алгоритмів друку та убогий переклад.
-            Якщо раптом треба — вона теж працює, звісно.
+            Стокова прога —{' '}
+            <a
+              href="https://play.google.com/store/apps/details?id=com.fun.mxw"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-semibold underline underline-offset-2"
+              style={{ color: 'var(--accent)' }}
+            >
+              FunPrint
+            </a>
+            , але китайці нарішали какіша, у ній немає адекватних алгоритмів з дрібним зерном, а
+            також там убогий переклад. Якщо раптом треба — вона, звісно, теж працює.
           </div>
         </div>
       </div>
