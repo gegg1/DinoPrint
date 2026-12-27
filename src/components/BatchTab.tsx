@@ -5,7 +5,6 @@ import {
   ArrowUp,
   CheckCircle2,
   Eye,
-  Flame,
   ImagePlus,
   Layers,
   Minus,
@@ -14,7 +13,6 @@ import {
   Square,
   Thermometer,
   Trash2,
-  Zap,
 } from 'lucide-react';
 import {
   HD_MAX_PHOTOS,
@@ -25,7 +23,15 @@ import {
 } from '../batch/batchRules';
 import { usePrinter } from '../printer/usePrinter';
 import type { BatchItem, BatchItemKind, BatchPrintSettings } from '../types/batch';
-import { MAX_HEAD_TEMP_C, PRINTER_WIDTH, type PaperType, type PrintMode } from '../types/printer';
+import {
+  DEFAULT_FAST_OPTIONS,
+  DEFAULT_HD_OPTIONS,
+  MAX_HEAD_TEMP_C,
+  PRINTER_WIDTH,
+  type PaperType,
+  type PrintMode,
+  type QualityPreset,
+} from '../types/printer';
 
 export interface BatchTabProps {
   items: BatchItem[];
@@ -127,18 +133,33 @@ export function BatchTab({
   const isOverLimitInHd = settings.mode === 'hd' && photoCount > HD_MAX_PHOTOS;
   const isHeadHot = printer.status !== null && printer.status.headTempC > MAX_HEAD_TEMP_C;
 
-  const handleModeSwitch = (targetMode: PrintMode) => {
+  const effectivePreset: QualityPreset =
+    settings.qualityPreset ?? (settings.mode === 'hd' ? 'standard' : 'normal');
+  const activeModeCard: 'normal' | 'fast' | 'normal_v2' | 'hd' =
+    effectivePreset === 'normal'
+      ? 'normal'
+      : effectivePreset === 'normal_v2'
+        ? 'normal_v2'
+        : settings.mode === 'hd'
+          ? 'hd'
+          : 'fast';
+
+  const handleModeSwitch = (card: 'normal' | 'fast' | 'normal_v2' | 'hd') => {
+    const targetMode: PrintMode = card === 'hd' || card === 'normal_v2' ? 'hd' : 'fast';
     const check = canSwitchBatchMode(items, targetMode);
     if (!check.allowed) {
       setLimitWarning(
         check.reason ||
-          `У режимі HD не можна друкувати більше ${HD_MAX_PHOTOS} фото за раз — термоголовка може перегрітися.`
+          `У 4bpp-режимі (Normal v2 / HD) не можна друкувати більше ${HD_MAX_PHOTOS} фото за раз — термоголовка може перегрітися.`
       );
       return;
     }
     setLimitWarning(null);
+    const nextPreset: QualityPreset =
+      card === 'normal' ? 'normal' : card === 'normal_v2' ? 'normal_v2' : 'standard';
     onUpdateSettings({
       mode: targetMode,
+      qualityPreset: nextPreset,
       intensity: targetMode === 'hd' ? 98 : 93,
     });
   };
@@ -262,16 +283,14 @@ export function BatchTab({
             : job.item.name
         );
 
+        const baseOpts = settings.mode === 'hd' ? DEFAULT_HD_OPTIONS : DEFAULT_FAST_OPTIONS;
         await printer.printDataUrl(job.item.dataUrl, {
+          ...baseOpts,
           mode: settings.mode,
+          qualityPreset: effectivePreset,
+          dither: effectivePreset === 'normal' ? 'floyd' : 'sierra',
           intensity: settings.intensity,
           feedTailMm: paperType === 'labels' ? 0 : settings.gapMm,
-          gamma: settings.mode === 'hd' ? 1.18 : 1.22,
-          contrast: settings.mode === 'hd' ? 12 : 12,
-          sharpen: settings.mode === 'hd' ? 10 : 15,
-          dither: 'sierra',
-          brightness: 0,
-          invert: false,
           orientation: 'portrait',
           paperType,
         });
@@ -350,53 +369,34 @@ export function BatchTab({
           </div>
         </div>
 
-        {/* Mode cards */}
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          <button
-            type="button"
-            disabled={isRunning}
-            onClick={() => handleModeSwitch('fast')}
-            className={`flex items-start gap-3 rounded-xl border p-3.5 text-left transition-colors ${
-              settings.mode === 'fast'
-                ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
-                : 'border-[var(--border)] bg-[var(--bg)] hover:border-[var(--border-strong)]'
-            }`}
-          >
-            <Zap
-              className={`mt-0.5 h-5 w-5 shrink-0 ${
-                settings.mode === 'fast' ? 'text-[var(--accent)]' : 'text-[var(--ink-secondary)]'
-              }`}
-            />
-            <div>
-              <div className="text-sm font-bold text-[var(--ink)]">Швидкий (High Speed, без ліміту)</div>
-              <div className="mt-0.5 text-xs text-[var(--ink-secondary)]">
-                Ідеально для чеків, тудушок, стікерів та великих партій фото.
-              </div>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            disabled={isRunning}
-            onClick={() => handleModeSwitch('hd')}
-            className={`flex items-start gap-3 rounded-xl border p-3.5 text-left transition-colors ${
-              settings.mode === 'hd'
-                ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
-                : 'border-[var(--border)] bg-[var(--bg)] hover:border-[var(--border-strong)]'
-            }`}
-          >
-            <Flame
-              className={`mt-0.5 h-5 w-5 shrink-0 ${
-                settings.mode === 'hd' ? 'text-[var(--accent)]' : 'text-[var(--ink-secondary)]'
-              }`}
-            />
-            <div>
-              <div className="text-sm font-bold text-[var(--ink)]">HD (4bpp, макс. 5 фото)</div>
-              <div className="mt-0.5 text-xs text-[var(--ink-secondary)]">
-                16 відтінків сірого. Автоматична пауза охолодження між кадрами.
-              </div>
-            </div>
-          </button>
+        {/* Mode cards (Normal / High Speed / Normal v2 / HD) */}
+        <div className="grid grid-cols-2 gap-2">
+          {(
+            [
+              { id: 'normal', title: 'Normal', sub: 'Дрібне зерно · 1bpp' },
+              { id: 'fast', title: 'High Speed', sub: 'Швидкий · відтінки' },
+              { id: 'normal_v2', title: 'Normal v2', sub: 'Насичений · 4bpp · до 5 фото' },
+              { id: 'hd', title: 'HD (4bpp)', sub: '16 відтінків · до 5 фото' },
+            ] as const
+          ).map((m) => {
+            const active = activeModeCard === m.id;
+            return (
+              <button
+                key={m.id}
+                type="button"
+                disabled={isRunning}
+                onClick={() => handleModeSwitch(m.id)}
+                className={`rounded-xl border px-3 py-2.5 text-left transition-colors disabled:opacity-60 ${
+                  active
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink)] hover:border-[var(--border-strong)]'
+                }`}
+              >
+                <div className="text-sm font-bold">{m.title}</div>
+                <div className="mt-0.5 text-[11px] opacity-80">{m.sub}</div>
+              </button>
+            );
+          })}
         </div>
 
         {/* Settings Row: Intensity, Gap, Cooldown */}

@@ -124,6 +124,7 @@ function AppShell() {
   const [batchItems, setBatchItems] = useState<BatchItem[]>([]);
   const [batchSettings, setBatchSettings] = useState<BatchPrintSettings>({
     mode: defaults.defaultMode,
+    qualityPreset: defaults.defaultMode === 'hd' ? 'standard' : 'normal',
     intensity:
       defaults.defaultMode === 'hd'
         ? defaults.defaultHdIntensity

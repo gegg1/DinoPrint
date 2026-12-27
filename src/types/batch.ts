@@ -1,4 +1,4 @@
-import type { PrintMode } from './printer';
+import type { PrintMode, QualityPreset } from './printer';
 
 export const HD_MAX_PHOTOS = 5;
 
@@ -24,6 +24,7 @@ export interface BatchValidationResult {
 
 export interface BatchPrintSettings {
   mode: PrintMode;
+  qualityPreset?: QualityPreset;
   intensity: number;
   gapMm: 3 | 6 | 10;
   cooldownSec: number; // pause between HD photos
